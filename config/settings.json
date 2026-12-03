@@ -1,0 +1,7 @@
+{
+  "server_ip": "192.168.56.10",
+  "server_port": 5005,
+  "client_path": "c/build/client",
+  "db_path": "data/netmetrics.db",
+  "timeout_ms": 1000
+}

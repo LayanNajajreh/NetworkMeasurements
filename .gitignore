@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+data/*.db
+exports/*
+!exports/.gitkeep
+c/build/*
+!c/build/.gitkeep
+docs/captures/*.pcapng

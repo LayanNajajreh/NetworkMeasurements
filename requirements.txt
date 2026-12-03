@@ -1,0 +1,5 @@
+# GUI (Phase 7+). The core, CLI and tests use only the Python standard library.
+PySide6>=6.7
+pyqtgraph>=0.13.7
+# Optional: the tests are plain unittest, but pytest runs them too.
+pytest>=8.0

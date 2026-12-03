@@ -1,0 +1,10 @@
+"""Colours shared by the Qt stylesheet and the charts (dark navy instrument theme)."""
+BG = "#0a1520"
+PANEL = "#0f1f2d"
+PANEL2 = "#142838"
+LINE = "#23394c"
+INK = "#dce7f0"
+MUTE = "#93a9ba"
+ACCENT = "#2ec4b6"      # the one series colour
+GOOD = "#7bd88f"
+BAD = "#ff7a6b"
