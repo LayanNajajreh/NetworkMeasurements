@@ -1,11 +1,5 @@
 #!/bin/bash
-# Apply one netem condition to the VM's host-only interface (server -> client replies).
-#
-#   sudo ./netem_apply.sh delay 50ms
-#   sudo ./netem_apply.sh delay 50ms 10ms        # delay with jitter (causes reordering)
-#   sudo ./netem_apply.sh loss 5%
-#   sudo ./netem_apply.sh rate 5mbit
-#   sudo IFACE=enp0s3 ./netem_apply.sh loss 1%   # force another interface
+
 set -e
 . "$(dirname "$0")/nm_iface.sh"
 IFACE="$(nm_hostonly_iface)"

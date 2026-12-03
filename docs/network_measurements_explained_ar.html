@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>شرح Network Measurements</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e9eef1);--mut:light-dark(#4b5560,#a7b4bc);
+--red:light-dark(#e3120b,#ff5a4f);--slate:light-dark(#2e6f8e,#6fb3d3);--panel:light-dark(#e3ecf0,#18262e);
+--line:light-dark(#cfdbe1,#2a3c46);--code:light-dark(#f4f7f9,#0b1216);--card:light-dark(#ffffff,#13212a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.8 "IBM Plex Sans Arabic",Tahoma,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1000px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.15;margin:0 0 12px;text-wrap:balance}
+h2{font-size:clamp(25px,3vw,32px);line-height:1.3;margin:0 0 14px;text-wrap:balance}
+h3{font-size:20px;margin:28px 0 8px}
+p{margin:0 0 14px;max-width:70ch}
+.lead{font-size:19px;color:var(--mut);max-width:62ch}
+a{color:var(--slate)}
+code{font-family:"JetBrains Mono",Consolas,monospace;font-size:.86em;background:var(--code);border:1px solid var(--line);border-radius:4px;padding:0 5px;unicode-bidi:isolate;direction:ltr;overflow-wrap:anywhere}
+pre{direction:ltr;text-align:left;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;font:14px/1.6 "JetBrains Mono",Consolas,monospace;margin:0 0 6px;overflow-x:auto}
+pre code{border:0;background:none;padding:0;font-size:inherit}
+.codebox{position:relative;margin:10px 0 18px}
+.copy{position:absolute;top:8px;left:8px;font:13px "IBM Plex Sans Arabic",sans-serif;min-height:32px;padding:2px 12px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer}
+.copy:focus-visible,.nav a:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
+.hero{background:var(--panel)}
+.tag{display:inline-block;background:var(--red);color:#fff;font-weight:700;padding:2px 12px;border-radius:3px;margin-bottom:14px}
+.nav{position:static;background:var(--bg);border-bottom:1px solid var(--line);padding:10px max(5vw,16px);display:flex;gap:8px;overflow-x:auto;white-space:nowrap}
+.nav a{flex:none;text-decoration:none;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-size:14px;min-height:36px;display:inline-flex;align-items:center}
+@media(min-width:900px){.nav{position:sticky;top:0;z-index:5}}
+section{border-top:1px solid var(--line)}
+.num{color:var(--red);font-weight:700;margin-inline-end:8px}
+.note{background:var(--panel);border-inline-start:4px solid var(--slate);padding:12px 16px;border-radius:6px;margin:14px 0}
+.warn{border-inline-start-color:var(--red)}
+table{border-collapse:collapse;width:100%;margin:10px 0 20px;font-size:15.5px}
+th,td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:start;vertical-align:top}
+th{background:var(--panel);font-weight:600}
+ol,ul{padding-inline-start:24px;margin:0 0 14px}li{margin-bottom:6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;margin:14px 0}
+.box{border:1px solid var(--line);border-radius:8px;padding:14px 16px;background:var(--card)}
+.box h4{margin:0 0 6px;font-size:17px}
+.big{font-size:clamp(26px,4vw,36px);font-weight:700;color:var(--red);direction:ltr;unicode-bidi:isolate}
+.flow{display:flex;align-items:stretch;gap:0;margin-top:26px}
+.node{flex:1 1 0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;text-align:center}
+.node.tool{border:2px solid var(--red);flex-grow:1.2}
+.node svg{width:54px;height:54px;display:block;margin:0 auto 4px}
+.node b{display:block;font-size:17px}
+.node small{display:block;color:var(--mut);font-size:13.5px;line-height:1.5}
+.node .ip{font-family:"JetBrains Mono",monospace;font-size:13px;direction:ltr;unicode-bidi:isolate;color:var(--slate)}
+.lane{flex:0 0 clamp(70px,12vw,140px);position:relative;display:flex;flex-direction:column;justify-content:center;gap:28px;padding:0 6px}
+.lane i{display:block;height:2px;background:var(--slate);position:relative}
+.lane i::after{content:"";position:absolute;inset-inline-end:-2px;top:-5px;border:6px solid transparent;border-inline-start-color:var(--slate)}
+.lane i.back::after{inset-inline-end:auto;inset-inline-start:-2px;border-inline-start-color:transparent;border-inline-end-color:var(--slate)}
+.lane em{position:absolute;font-style:normal;font-size:12.5px;color:var(--mut);inset-inline:0;text-align:center}
+.lane em.t{top:calc(50% - 42px)}.lane em.b{top:calc(50% + 18px)}
+.pk{position:absolute;width:13px;height:13px;border-radius:50%;top:-6px;opacity:0;inset-inline-start:0}
+.pk.q{background:var(--red)}.pk.a{background:var(--slate)}
+.watch{margin-top:8px;font-family:"JetBrains Mono",monospace;font-size:12.5px;direction:ltr;background:var(--panel);border-radius:6px;padding:6px;line-height:1.6}
+@keyframes goH{0%{inset-inline-start:0;opacity:1}24%{inset-inline-start:calc(100% - 13px);opacity:1}25%,100%{opacity:0}}
+@keyframes backH{0%{inset-inline-start:calc(100% - 13px);opacity:1}24%{inset-inline-start:0;opacity:1}25%,100%{opacity:0}}
+.lane .pk{animation:4s linear infinite both}
+.A .q{animation-name:goH;animation-delay:0s}.B .q{animation-name:goH;animation-delay:1s}
+.B .a{animation-name:backH;animation-delay:2s}.A .a{animation-name:backH;animation-delay:3s}
+@media(max-width:600px){
+ .flow{flex-direction:column}
+ .lane{flex:0 0 96px;flex-direction:row;justify-content:center;gap:60px;padding:6px 0}
+ .lane i{width:2px;height:100%}
+ .lane i::after{inset-inline-end:auto;top:auto;bottom:-6px;left:-5px;border:6px solid transparent;border-top-color:var(--slate)}
+ .lane i.back::after{bottom:auto;top:-6px;inset-inline-start:auto;left:-5px;border-top-color:transparent;border-bottom-color:var(--slate)}
+ .lane em{inset-inline:auto;top:50%!important;transform:translateY(-50%);width:auto}
+ .lane em.t{right:calc(50% + 40px)}.lane em.b{left:calc(50% + 40px)}
+ .pk{top:0;left:-6px;inset-inline-start:auto}
+ @keyframes goV{0%{top:0;opacity:1}24%{top:calc(100% - 13px);opacity:1}25%,100%{opacity:0}}
+ @keyframes backV{0%{top:calc(100% - 13px);opacity:1}24%{top:0;opacity:1}25%,100%{opacity:0}}
+ .A .q,.B .q{animation-name:goV}.A .a,.B .a{animation-name:backV}
+}
+@media(prefers-reduced-motion:reduce){.lane .pk{animation:none;opacity:1}}
+.seq{direction:ltr;font:13.5px/1.9 "JetBrains Mono",Consolas,monospace;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow-x:auto;white-space:pre;margin:10px 0 18px}
+.seq .r{color:var(--red)}.seq .s{color:var(--slate)}
+footer{color:var(--mut);font-size:14px}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}html{scroll-padding-top:72px}
+@media(max-width:600px){body{font-size:16px}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+
+<header class="band hero">
+<div class="wrap">
+<span class="tag">مشروع شبكات · جامعة القدس</span>
+<h1>Network Measurements من الصفر للاحتراف</h1>
+<p class="lead">أداة بلغة C بتقعد بالنص بين أي كلاينت وسيرفر بيحكوا UDP، بتمرّر كل packet، وبتقيس <b>الـ response time</b> و<b>الـ throughput</b> و<b>الإحصائيات</b> بدون ما نغيّر ولا سطر بكودهم.</p>
+
+<div class="flow" aria-label="الكلاينت يبعت للأداة، الأداة تبعت للسيرفر، والرد يرجع بنفس الطريق">
+ <div class="node">
+  <svg viewBox="0 0 54 54" aria-hidden="true"><rect x="9" y="10" width="36" height="24" rx="3" fill="none" stroke="currentColor" stroke-width="3"/><path d="M4 40h46l-4 5H8z" fill="currentColor"/></svg>
+  <b>الكلاينت</b><small>برنامج <code>tftp</code> تبع Windows</small><span class="ip">127.0.0.1 → :69</span>
+ </div>
+ <div class="lane A"><em class="t">طلب</em><i><span class="pk q"></span></i><i class="back"><span class="pk a"></span></i><em class="b">رد</em></div>
+ <div class="node tool">
+  <svg viewBox="0 0 54 54" aria-hidden="true"><circle cx="27" cy="30" r="18" fill="none" stroke="var(--red)" stroke-width="3"/><rect x="23" y="4" width="8" height="6" fill="var(--red)"/><path d="M27 30 L36 21" stroke="var(--red)" stroke-width="3" stroke-linecap="round"/></svg>
+  <b>Network Measurements</b><small><code>network_measurements.exe</code> على جهازك</small>
+  <div class="watch">t1 = request out<br>t2 = answer back<br><b>response = t2 − t1</b></div>
+ </div>
+ <div class="lane B"><em class="t">طلب</em><i><span class="pk q"></span></i><i class="back"><span class="pk a"></span></i><em class="b">رد</em></div>
+ <div class="node">
+  <svg viewBox="0 0 54 54" aria-hidden="true"><rect x="12" y="5" width="30" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="3"/><rect x="12" y="21" width="30" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="3"/><rect x="12" y="37" width="30" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="35" cy="11.5" r="2" fill="currentColor"/><circle cx="35" cy="27.5" r="2" fill="currentColor"/><circle cx="35" cy="43.5" r="2" fill="currentColor"/></svg>
+  <b>السيرفر</b><small><code>tftp_server.exe</code> على الـ VM</small><span class="ip">192.168.56.20:69</span>
+ </div>
+</div>
+</div>
+</header>
+
+<nav class="nav scroll" aria-label="الأقسام">
+<a href="#idea">1. الفكرة</a><a href="#basics">2. أساسيات</a><a href="#parts">3. الأجزاء</a><a href="#network">4. الشبكة</a><a href="#tftp">5. TFTP</a><a href="#sockets">6. دوال الـ socket</a><a href="#tool">7. network_measurements.c</a><a href="#measure">8. القياسات</a><a href="#server">9. tftp_server.c</a><a href="#gui">10. gui.py</a><a href="#trip">11. رحلة packet</a><a href="#run">12. التشغيل</a><a href="#other">13. مشروع ثاني</a><a href="#problems">14. مشاكل</a><a href="#qa">15. أسئلة الدكتور</a><a href="#words">16. مصطلحات</a>
+</nav>
+
+<main>
+<section class="band" id="idea"><div class="wrap">
+<h2><span class="num">1</span>الفكرة بجملة وحدة</h2>
+<p>الدكتور طلب: <b>record response time and throughput and statistics</b>. يعني بدك أداة تقيس الاتصال بين كلاينت وسيرفر.</p>
+<p>المشكلة: لو حطينا كود القياس جوّا تطبيق معين، الأداة بتصير خاصة بهاد التطبيق بس. عشان هيك عملناها <b>وسيط (proxy)</b>: الكلاينت بيبعت للأداة بدل السيرفر، والأداة بتمرّر للسيرفر، والرد بيرجع من نفس الطريق. وبما إن كل إشي بيمرّ من عندها، بتقدر تقيس كل إشي.</p>
+<div class="note">تشبيه: الأداة زي <b>موظف البريد</b>. كل رسالة بتمرّ من إيده، فبيعرف إمتى طلعت الرسالة، وإمتى إجا الرد، وكم رسالة صارت، وقديش حجمها. وما بيهمّه شو مكتوب جوّا الرسالة.</div>
+<div class="grid">
+ <div class="box"><h4>Response time</h4>الوقت من لحظة ما الطلب يطلع للسيرفر لحد ما الرد يرجع.</div>
+ <div class="box"><h4>Throughput</h4>كم بيانات بتمرّ بالثانية (Mbit/s).</div>
+ <div class="box"><h4>Statistics</h4>عدد الطلبات والردود، وأقل وأعلى ومعدل response time، والـ jitter، والـ packets اللي انعادت.</div>
+</div>
+</div></section>
+
+<section class="band" id="basics"><div class="wrap">
+<h2><span class="num">2</span>أساسيات لازم تعرفها قبل كل إشي</h2>
+<table class="stack"><thead><tr><th>المصطلح</th><th>شو يعني</th><th>بمشروعنا</th></tr></thead><tbody>
+<tr><td>IP address</td><td>عنوان الجهاز على الشبكة، زي رقم البيت.</td><td>جهازك <code>192.168.56.1</code> والـ VM <code>192.168.56.20</code>، و<code>127.0.0.1</code> يعني "نفس الجهاز".</td></tr>
+<tr><td>Port</td><td>رقم الباب جوّا الجهاز. كل برنامج بيستنى على باب معين.</td><td>TFTP على <code>69</code>، والشاشة بتستقبل الأرقام على <code>5006</code>.</td></tr>
+<tr><td>Packet</td><td>رسالة صغيرة بتنبعت على الشبكة، فيها عنوان المرسل والمستقبل والبيانات.</td><td>كل قطعة ملف (512 byte) بتنبعت بـ packet.</td></tr>
+<tr><td>UDP</td><td>طريقة إرسال بدون اتصال مسبق وبدون ضمان. بتبعت الـ packet وخلص.</td><td>كل المشروع على UDP، زي ما طلبتي.</td></tr>
+<tr><td>TCP</td><td>طريقة فيها اتصال مسبق (handshake) وبتضمن الوصول والترتيب.</td><td>ما استخدمناه.</td></tr>
+<tr><td>Client / Server</td><td>الكلاينت بيطلب، والسيرفر بيستنى وبيرد.</td><td>الكلاينت <code>tftp.exe</code>، والسيرفر <code>tftp_server.exe</code>.</td></tr>
+<tr><td>Socket</td><td>"صندوق بريد" البرنامج: نقطة بيبعت ويستقبل منها packets.</td><td>كل برنامج عنا بيفتح socket.</td></tr>
+<tr><td>Protocol</td><td>اتفاق على شكل الرسائل وترتيبها بين الطرفين.</td><td>TFTP هو البروتوكول بين الكلاينت والسيرفر.</td></tr>
+</tbody></table>
+<h3>UDP مقابل TCP</h3>
+<table class="stack"><thead><tr><th>النقطة</th><th>UDP</th><th>TCP</th></tr></thead><tbody>
+<tr><td>اتصال قبل الإرسال</td><td>لا</td><td>نعم (3-way handshake)</td></tr>
+<tr><td>بيضمن الوصول</td><td>لا، التطبيق لازم يعيد الإرسال إذا بده</td><td>نعم، بيعيد لحاله</td></tr>
+<tr><td>الدوال</td><td><code>sendto</code> و <code>recvfrom</code> (كل packet مع عنوانها)</td><td><code>connect</code> و <code>accept</code> و <code>send</code> و <code>recv</code></td></tr>
+<tr><td>نوع الـ socket</td><td><code>SOCK_DGRAM</code></td><td><code>SOCK_STREAM</code></td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band" id="parts"><div class="wrap">
+<h2><span class="num">3</span>أجزاء المشروع</h2>
+<table class="stack"><thead><tr><th>الملف</th><th>وين بيشتغل</th><th>شو بيعمل</th></tr></thead><tbody>
+<tr><td><code>c/network_measurements.c</code></td><td>جهازك</td><td><b>الأداة، وهي المشروع الأساسي.</b> بتقعد بالنص، بتمرّر الـ packets، وبتقيس، وكل ثانية بتبعت الأرقام للشاشة.</td></tr>
+<tr><td><code>c/tftp_server.c</code></td><td>الـ VM (Windows Server 2016)</td><td>التطبيق اللي بنقيسه (المثال): سيرفر نقل ملفات TFTP. ما فيه ولا قياس.</td></tr>
+<tr><td><code>gui.py</code></td><td>جهازك</td><td>الشاشة البيضا: بتشغّل الأداة، وبتعرض أرقامها ورسوماتها، وفيها أزرار Upload و Download للتجربة.</td></tr>
+<tr><td><code>c/Makefile</code></td><td>جهازك</td><td>تعليمات البناء: بتحوّل ملفات الـ C لبرامج <code>.exe</code>.</td></tr>
+<tr><td><code>tftp.exe</code></td><td>جهازك</td><td>الكلاينت. <b>مش إحنا كتبناه</b>، جاي مع Windows.</td></tr>
+</tbody></table>
+<div class="note">الشغل الحقيقي (القياس) بالـ <b>C</b>. البايثون <b>شاشة عرض بس</b>: بتستقبل الأرقام وبترسمها.</div>
+</div></section>
+
+<section class="band" id="network"><div class="wrap">
+<h2><span class="num">4</span>الشبكة: كيف جهازك والـ VM موصولين؟</h2>
+<p>VirtualBox بيعمل شبكة وهمية اسمها <b>Host-Only</b>، زي كابل بين جهازك والـ VM:</p>
+<ul>
+<li>جهازك (Windows 11): <code>192.168.56.1</code></li>
+<li>الـ VM اسمها <b>Server</b> (Windows Server 2016): <code>192.168.56.20</code>، وهاد IP ثابت حطيناه على كرت الشبكة "Ethernet".</li>
+</ul>
+<p>إعدادات عملناها مرة وحدة:</p>
+<ol>
+<li>بفايروول الـ VM فتحنا UDP 69 و 5006 والـ ping.</li>
+<li>على جهازك فعّلنا كلاينت TFTP تبع Windows: <code>dism /online /Enable-Feature /FeatureName:TFTP</code></li>
+<li>على الـ VM في خدمة اسمها <b>WDSServer</b> (Windows Deployment Services) بتستخدم نفس البورت 69، فلازم نوقفها قبل ما نشغّل سيرفرنا: <code>net stop WDSServer /y</code>. بترجع لحالها بعد كل restart.</li>
+</ol>
+</div></section>
+
+<section class="band" id="tftp"><div class="wrap">
+<h2><span class="num">5</span>شو يعني TFTP؟</h2>
+<p><b>TFTP = Trivial File Transfer Protocol</b>، يعني "بروتوكول بسيط لنقل الملفات". هو بروتوكول رسمي من سنة 1981 (مواصفته <b>RFC 1350</b>)، بيشتغل على <b>UDP بورت 69</b>، وبيعمل إشي واحد: يرفع أو ينزّل ملف. راوترات Cisco بتستخدمه بأمر <code>copy running-config tftp</code>، وموجود كجهاز جاهز بـ Packet Tracer.</p>
+<h3>أنواع الرسائل (أول 2 bytes بكل packet = نوعها)</h3>
+<table class="stack"><thead><tr><th>الرقم</th><th>الاسم</th><th>شكلها</th><th>معناها</th></tr></thead><tbody>
+<tr><td>1</td><td>RRQ</td><td><code>00 01 | اسم الملف | 0 | octet | 0</code></td><td>بدي أنزّل ملف (Read Request)</td></tr>
+<tr><td>2</td><td>WRQ</td><td><code>00 02 | اسم الملف | 0 | octet | 0</code></td><td>بدي أرفع ملف (Write Request)</td></tr>
+<tr><td>3</td><td>DATA</td><td><code>00 03 | رقم القطعة (2 bytes) | لحد 512 byte</code></td><td>قطعة من الملف</td></tr>
+<tr><td>4</td><td>ACK</td><td><code>00 04 | رقم القطعة</code></td><td>وصلتني القطعة الفلانية</td></tr>
+<tr><td>5</td><td>ERROR</td><td><code>00 05 | كود | رسالة | 0</code></td><td>صار خطأ (مثلاً الملف مش موجود)</td></tr>
+</tbody></table>
+<h3>رفع ملف حجمه 1300 byte</h3>
+<div class="seq">Client                         Server
+  <span class="r">WRQ "report.pdf"</span>   ------>
+                     <------  <span class="s">ACK 0</span>          (ok, send)
+  <span class="r">DATA 1 (512 B)</span>     ------>
+                     <------  <span class="s">ACK 1</span>
+  <span class="r">DATA 2 (512 B)</span>     ------>
+                     <------  <span class="s">ACK 2</span>
+  <span class="r">DATA 3 (276 B)</span>     ------>                  (less than 512 = last block)
+                     <------  <span class="s">ACK 3</span>          done</div>
+<h3>القواعد المهمة</h3>
+<ul>
+<li>كل قطعة <b>512 byte</b>. القطعة الأصغر من 512 معناها إنها <b>الأخيرة</b>.</li>
+<li><b>Stop-and-wait</b>: ما بتنبعت القطعة الجاي قبل ما يوصل الـ ACK للي قبلها.</li>
+<li>UDP ما بيضمن الوصول، فـ TFTP بيضمنه بنفسه: إذا ما إجا رد خلال <b>ثانية</b>، بيعيد إرسال نفس الـ packet.</li>
+<li>التنزيل نفس الإشي بس بالعكس: الكلاينت بيبعت RRQ، والسيرفر بيبعت DATA، والكلاينت بيرد ACK.</li>
+</ul>
+</div></section>
+
+<section class="band" id="sockets"><div class="wrap">
+<h2><span class="num">6</span>دوال الـ socket وحدة وحدة</h2>
+<p>هاي الدوال اللي بالـ C، وهي نفسها تقريباً بكل لغات البرمجة. الترتيب بالبرنامج: <b>WSAStartup ← socket ← bind ← (select ← recvfrom ← sendto) بلوب</b>.</p>
+
+<h3>WSAStartup: تشغيل مكتبة الشبكة (Windows بس)</h3>
+<div class="codebox"><pre><code>WSADATA w;
+WSAStartup(MAKEWORD(2, 2), &amp;w);</code></pre></div>
+<p>على Windows، مكتبة الشبكة اسمها <b>Winsock</b>، ولازم تتشغّل قبل أي socket. <code>MAKEWORD(2, 2)</code> يعني بدنا النسخة 2.2. على Linux ما في داعي إلها، وعشان هيك هي جوّا <code>#ifdef _WIN32</code>.</p>
+
+<h3>socket(): فتح صندوق البريد</h3>
+<div class="codebox"><pre><code>SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);</code></pre></div>
+<table class="stack"><thead><tr><th>البارامتر</th><th>معناه</th></tr></thead><tbody>
+<tr><td><code>AF_INET</code></td><td>عناوين IPv4 (زي 192.168.56.20)</td></tr>
+<tr><td><code>SOCK_DGRAM</code></td><td><b>UDP</b>. لو بدنا TCP بنكتب <code>SOCK_STREAM</code>.</td></tr>
+<tr><td><code>0</code></td><td>البروتوكول الافتراضي للنوع هاد (UDP)</td></tr>
+</tbody></table>
+<p>بترجّع رقم (handle) بنستخدمه بعدين بكل الدوال. لهلأ الـ socket مش مربوط بأي بورت.</p>
+
+<h3>struct sockaddr_in: شكل العنوان</h3>
+<div class="codebox"><pre><code>struct sockaddr_in server = { 0 };
+server.sin_family      = AF_INET;                      // IPv4
+server.sin_addr.s_addr = inet_addr("192.168.56.20");   // IP
+server.sin_port        = htons(69);                    // port</code></pre></div>
+<ul>
+<li><code>inet_addr("192.168.56.20")</code>: بتحوّل النص لرقم 32-bit. وعكسها <code>inet_ntoa</code> بتحوّل الرقم لنص (بنستخدمها لنطبع عنوان الكلاينت).</li>
+<li><code>htons</code> = <b>h</b>ost <b>to</b> <b>n</b>etwork <b>s</b>hort: الشبكة بتكتب الأرقام بترتيب bytes معين (big-endian)، والكمبيوتر بترتيب ثاني، فلازم نحوّل. <code>htonl</code> نفس الإشي للأرقام الكبيرة، و<code>ntohs</code> بالعكس.</li>
+<li><code>INADDR_ANY</code>: "كل كروت الشبكة بهاد الجهاز". بنستخدمه بالـ bind عشان نستقبل من أي كرت.</li>
+</ul>
+
+<h3>bind(): ربط الصندوق بباب (port)</h3>
+<div class="codebox"><pre><code>me.sin_family = AF_INET;
+me.sin_addr.s_addr = htonl(INADDR_ANY);
+me.sin_port = htons(69);
+if (bind(s, (struct sockaddr *)&amp;me, sizeof me) != 0) {
+    printf("bind() to UDP port %s failed (already in use?)\n", argv[1]);
+    return 1;
+}</code></pre></div>
+<p>بعد الـ bind، نظام التشغيل بيعرف: "أي packet بتوصل على بورت 69، سلّمها لهاد الـ socket". السيرفر <b>لازم</b> يعمل bind، لأن الكلاينتات لازم تعرف على أي بورت يبعتوا. إذا في برنامج ثاني ماسك نفس البورت، الـ bind بيفشل (هيك اكتشفنا مشكلة WDSServer).</p>
+
+<h3>recvfrom(): استقبال packet</h3>
+<div class="codebox"><pre><code>struct sockaddr_in from;
+socklen_t flen = sizeof from;
+int n = recvfrom(s, buf, sizeof buf, 0, (struct sockaddr *)&amp;from, &amp;flen);</code></pre></div>
+<table class="stack"><thead><tr><th>البارامتر</th><th>معناه</th></tr></thead><tbody>
+<tr><td><code>s</code></td><td>من أي socket نستقبل</td></tr>
+<tr><td><code>buf</code> و <code>sizeof buf</code></td><td>وين نحط البيانات، وقديش أكبر حجم</td></tr>
+<tr><td><code>0</code></td><td>flags (ما بنستخدمها)</td></tr>
+<tr><td><code>&amp;from</code> و <code>&amp;flen</code></td><td><b>الدالة بتعبّيهم</b> بعنوان اللي بعت (IP و port). هيك بنعرف مين بعت وبنرد عليه.</td></tr>
+<tr><td>القيمة الراجعة <code>n</code></td><td>عدد الـ bytes اللي وصلت. إذا كانت 0 أو أقل، معناها صار خطأ.</td></tr>
+</tbody></table>
+<p>إذا ما في packet، <code>recvfrom</code> بتستنى (blocking). عشان هيك بنستخدم <code>select</code> قبلها.</p>
+
+<h3>sendto(): إرسال packet</h3>
+<div class="codebox"><pre><code>sendto(s, buf, n, 0, (struct sockaddr *)&amp;server, sizeof server);</code></pre></div>
+<p>بتبعت <code>n</code> bytes من <code>buf</code> للعنوان <code>server</code>. بـ UDP ما في اتصال ثابت، فكل packet لازم ينبعت معها العنوان، وعشان هيك اسمها sendto (مش send). ما في أي ضمان إنها توصل.</p>
+
+<h3>select(): استنى لحد ما يصير في إشي، بس مش للأبد</h3>
+<div class="codebox"><pre><code>fd_set set;
+FD_ZERO(&amp;set);                       // empty list
+FD_SET(s, &amp;set);                     // watch this socket
+struct timeval tv = { 0, 100000 };   // 100 ms
+if (select((int)s + 1, &amp;set, NULL, NULL, &amp;tv) &gt; 0) {
+    /* a packet is waiting: recvfrom() will not block */
+}</code></pre></div>
+<p>بتستنى لحد ما توصل packet، <b>أو</b> لحد ما تخلص 100 ms. ليش بنحتاجها؟ لأن البرنامج لازم يعمل أشياء حتى لو ما في packets: الأداة بتبعت تقرير كل ثانية، والسيرفر بيعيد الإرسال إذا ما إجا رد. <code>FD_ISSET</code> بتحكيلنا أي socket فيه بيانات (السيرفر عنده 2).</p>
+
+<h3>دوال الوقت</h3>
+<p><code>now_us()</code> دالة كتبناها بترجّع الوقت بالـ <b>microseconds</b> (جزء من مليون من الثانية). على Windows بتستخدم <code>QueryPerformanceCounter</code>، وهي أدق ساعة بالنظام. بنحتاج الدقة هاي لأن الـ response time حوالي 0.2 ms.</p>
+</div></section>
+
+<section class="band" id="tool"><div class="wrap">
+<h2><span class="num">7</span>الأداة <code>network_measurements.c</code> سطر بسطر</h2>
+<h3>1. التشغيل والبارامترات</h3>
+<div class="codebox"><pre><code>network_measurements &lt;listen port&gt; &lt;server ip&gt; &lt;server port&gt;
+network_measurements 69 192.168.56.20 69</code></pre></div>
+<p>"استقبل على بورت 69 عندي، ومرّر كل إشي للسيرفر 192.168.56.20 على بورت 69". إذا ما أعطيتها 3 بارامترات، بتطبع طريقة الاستخدام وبتطلع.</p>
+
+<h3>2. تجهيز 4 عناوين</h3>
+<table class="stack"><thead><tr><th>المتغير</th><th>شو هو</th></tr></thead><tbody>
+<tr><td><code>me</code></td><td>عنوان الأداة نفسها: كل الكروت + بورت الاستماع (للـ bind)</td></tr>
+<tr><td><code>server</code></td><td>السيرفر الحقيقي اللي بنمرّرله</td></tr>
+<tr><td><code>client</code></td><td>آخر كلاينت حكى معنا (بنعرفه من <code>recvfrom</code>)</td></tr>
+<tr><td><code>window</code></td><td>الشاشة: <code>127.0.0.1:5006</code></td></tr>
+</tbody></table>
+
+<h3>3. socket واحد + bind</h3>
+<p>الأداة بتستخدم <b>socket واحد بس</b> للطرفين. كيف بتعرف الـ packet من وين جاي؟ بتقارن عنوان المرسل مع عنوان السيرفر:</p>
+<div class="codebox"><pre><code>int from_server = from.sin_addr.s_addr == server.sin_addr.s_addr
+               &amp;&amp; from.sin_port == server.sin_port;</code></pre></div>
+<p>إذا الـ packet من السيرفر، فهي <b>رد</b> ولازم تروح للكلاينت. وإذا من أي حدا ثاني، فهي <b>طلب</b> من كلاينت ولازم تروح للسيرفر.</p>
+
+<h3>4. طلب من الكلاينت</h3>
+<div class="codebox"><pre><code>if (n &gt; 0 &amp;&amp; !from_server) {
+    client = from;                         // remember who to answer
+    have_client = 1;
+    int again = same_as_last(last_up, &amp;last_up_len, buf, n);
+    if (again) { sec.resent++; all.resent++; }   // same packet again = resent
+    request_resent = waiting &amp;&amp; again;
+    waiting = 1;
+    request_us = t;                        // t1: the request goes out now
+    sec.req++; all.req++;
+    sec.up += n; all.up += n;              // bytes to the server
+    sendto(s, buf, n, 0, (struct sockaddr *)&amp;server, sizeof server);
+}</code></pre></div>
+
+<h3>5. رد من السيرفر</h3>
+<div class="codebox"><pre><code>} else if (n &gt; 0 &amp;&amp; have_client) {
+    if (same_as_last(last_down, &amp;last_down_len, buf, n)) { sec.resent++; all.resent++; }
+    if (waiting &amp;&amp; !request_resent) add_response_time(t - request_us);  // t2 - t1
+    waiting = 0;
+    sec.resp++; all.resp++;
+    sec.down += n; all.down += n;          // bytes from the server
+    sendto(s, buf, n, 0, (struct sockaddr *)&amp;client, sizeof client);
+}</code></pre></div>
+<p><code>t</code> هو الوقت اللي وصلت فيه الـ packet (بنسجله مباشرة بعد <code>recvfrom</code>). <b>هون بالضبط بينحسب الـ response time.</b></p>
+
+<h3>6. متغيرين للإحصائيات: sec و all</h3>
+<p><code>sec</code> بيجمع أرقام <b>الثانية الحالية</b> وبيتصفّر كل ثانية. و<code>all</code> بيجمع <b>من أول التشغيل</b>. كل واحد فيهم بيخزن: bytes رايحة (up) وراجعة (down)، ومجموع وأقل وأعلى response time، ومجموع الـ jitter، وعدد الطلبات والردود والـ resent.</p>
+
+<h3>7. كل ثانية: تقرير</h3>
+<p>الأداة بتعمل سطر <b>JSON</b> بكل الأرقام وبتبعته بـ <code>sendto</code> للشاشة على <code>127.0.0.1:5006</code>، وكمان بتطبع سطر مختصر بالـ console:</p>
+<div class="codebox"><pre><code>3136 requests, 3136 answers, response time 0.271 ms, 13.05 Mbit/s, 0 resent</code></pre></div>
+<div class="codebox"><pre><code>{"client":"127.0.0.1:55408","up":..,"down":..,"req":..,"resp":..,"resent":..,
+ "rt_ms":..,"rt_min_ms":..,"rt_max_ms":..,"jitter_ms":..,
+ "all_up":..,"all_down":..,"all_req":..,"all_resp":..,"all_resent":..,
+ "all_rt_ms":..,"all_rt_min_ms":..,"all_rt_max_ms":..,"all_jitter_ms":..}</code></pre></div>
+<p>وإذا طلب ما إجاه رد خلال 3 ثواني، الأداة بتبطّل تستناه (<code>waiting = 0</code>).</p>
+
+<h3>8. كل ملف لحاله: transfer</h3>
+<p>عشان تعرف <b>شو انتقل بالزبط</b>، الأداة بتعتبر كل مجموعة packets بتيجي ورا بعض <b>نقل واحد (transfer)</b>:</p>
+<ul>
+<li><b>البداية</b> (<code>transfer_start</code>): أول packet بعد فترة هدوء. إذا كانت رسالة TFTP من نوع WRQ أو RRQ، الأداة بتقرأ منها <b>اسم الملف</b> و<b>الاتجاه</b> (upload أو download) وبتبعت للشاشة <code>"ev":"start"</code>.</li>
+<li><b>وقت النقل</b>: بتجمع <b>حجم الملف</b> من محتوى رسائل DATA بس (كل packet ناقص الـ 4 bytes تبعت الـ header، وبدون الـ packets اللي انعادت). هيك الحجم بيطلع <b>نفس حجم الملف بالزبط</b>.</li>
+<li><b>النهاية</b> (<code>transfer_end</code>): إذا ما مرّت ولا packet خلال 1.5 ثانية. الأداة بتبعت <code>"ev":"done"</code> مع الملخص: الاسم، والاتجاه، والحجم، والمدة، والسرعة، ومعدل الـ response time، والـ packets، والـ resent.</li>
+</ul>
+<p>إذا التطبيق مش TFTP (زي آلة حاسبة)، بينكتب الاسم <code>UDP traffic</code> والحجم بيكون كل الـ bytes اللي مرّت.</p>
+<div class="codebox"><pre><code>started upload 'lab report.pdf' from 127.0.0.1
+finished upload 'lab report.pdf': 1500000 bytes in 4.09 s = 2.93 Mbit/s, response time 1.152 ms, 0 resent</code></pre></div>
+</div></section>
+
+<section class="band" id="measure"><div class="wrap">
+<h2><span class="num">8</span>القياسات: كيف بينحسب كل رقم</h2>
+<table class="stack"><thead><tr><th>القياس</th><th>المعادلة</th><th>شرح</th></tr></thead><tbody>
+<tr><td>Response time</td><td><code>t2 − t1</code></td><td>t1 = لما الأداة مرّرت الطلب، t2 = لما الرد وصلها. بالـ microseconds، وبنعرضه بالـ ms.</td></tr>
+<tr><td>Min / Max</td><td>أصغر وأكبر قيمة</td><td>بنقارن كل قياس جديد مع القديم.</td></tr>
+<tr><td>Average</td><td><code>rt_sum / rt_n</code></td><td>المجموع ÷ العدد.</td></tr>
+<tr><td>Jitter</td><td>معدل <code>|rt − rt_prev|</code></td><td>قديش الـ response time بيتغيّر من قياس للي بعده. كل ما كان أصغر، الشبكة أثبت.</td></tr>
+<tr><td>Throughput</td><td><code>bytes × 8 ÷ 1,000,000</code></td><td>bytes الثانية × 8 = bits، وبعدين ÷ مليون = <b>Mbit/s</b>. بنحسبه لكل اتجاه.</td></tr>
+<tr><td>Requests / Answers</td><td>عدّاد</td><td>packets من الكلاينت / packets من السيرفر.</td></tr>
+<tr><td>Lost / resent</td><td>نفس الـ packet مرتين ورا بعض</td><td>إذا التطبيق بعت نفس الـ packet بالضبط مرة ثانية، معناها ما وصله رد، يعني في packet ضاعت.</td></tr>
+</tbody></table>
+<div class="note"><b>قاعدة Karn:</b> إذا الطلب انبعت مرتين، ووصل رد، ما بنعرف الرد على أي نسخة فيهم. عشان ما نسجل رقم غلط، <b>ما بنحسب response time لهاد الرد</b> (متغير <code>request_resent</code>).</div>
+<h3>ليش الـ throughput تقريباً 13 Mbit/s بس؟</h3>
+<p>لأن TFTP <b>stop-and-wait</b>: 512 byte بكل رحلة ذهاب وإياب. يعني:</p>
+<div class="codebox"><pre><code>512 byte / 0.25 ms = 2,048,000 byte/s  ≈ 16 Mbit/s  (max)</code></pre></div>
+<p>وهاد بيطابق اللي قسناه (13 تقريباً). يعني <b>الـ throughput محدود بالـ response time</b>. هاي ملاحظة حلوة تحكيها للدكتور.</p>
+<h3>Response time مقابل RTT</h3>
+<p><b>RTT</b> = وقت الشبكة بس (رايح وراجع). <b>Response time</b> = RTT + الوقت اللي أخذه السيرفر ليجهّز الرد. الأداة بتقيس الـ response time لأنه هاد اللي بيحسه المستخدم. مع TFTP، السيرفر بيرد بسرعة كبيرة، فالرقمين تقريباً نفس الإشي.</p>
+</div></section>
+
+<section class="band" id="server"><div class="wrap">
+<h2><span class="num">9</span>السيرفر <code>tftp_server.c</code></h2>
+<p>هاد التطبيق اللي بنقيسه. ما فيه ولا قياس. هو بس بيطبّق TFTP.</p>
+<table class="stack"><thead><tr><th>الجزء</th><th>شو بيعمل</th></tr></thead><tbody>
+<tr><td><code>open_udp(port)</code></td><td><code>socket()</code> + <code>bind()</code> على بورت. بنفتح 2: بورت <b>69</b> للـ TFTP، و<b>5006</b> لقائمة الملفات.</td></tr>
+<tr><td><code>make_dir("shared")</code></td><td>بيعمل مجلد <code>shared</code>، وهون بتنحفظ الملفات.</td></tr>
+<tr><td><code>struct t</code></td><td>حالة النقل الحالي: مين الكلاينت، والملف المفتوح، ورقم آخر قطعة، و<b>نسخة من آخر packet</b> بعتناها (عشان نعيدها إذا ضاعت)، وعدد المحاولات.</td></tr>
+<tr><td><code>start()</code></td><td>لما يوصل WRQ أو RRQ: بياخذ اسم الملف ويشيل منه أي مجلدات (حماية من <code>../</code>)، وبيرفض الأسماء اللي بتبلش بنقطة، وبيفتح الملف للكتابة أو القراءة. إذا في نقل شغال، بيرد "server busy". بعدها بيبعت ACK 0 (رفع) أو أول قطعة (تنزيل).</td></tr>
+<tr><td><code>on_packet()</code></td><td>أول إشي بيقرأ نوع الرسالة <code>p[1]</code>. إذا <b>DATA</b> بالرفع وكانت القطعة الجاية: بيكتبها بالملف وبيرد ACK، ولو أصغر من 512 بيخلص. وإذا القطعة القديمة: بيعيد الـ ACK. إذا <b>ACK</b> بالتنزيل: بيبعت القطعة الجاية، أو بيخلص. وإذا <b>ERROR</b>: بيوقف.</td></tr>
+<tr><td><code>send_block()</code></td><td>بيقرأ 512 byte من الملف بـ <code>fread</code> وبيبعتهم كـ DATA.</td></tr>
+<tr><td><code>send_ack()</code> و <code>send_error()</code></td><td>بيبنوا packet من 4 bytes (ACK) أو رسالة خطأ وبيبعتوها.</td></tr>
+<tr><td>Timeout</td><td>إذا ما إجا رد خلال ثانية: بيعيد آخر packet. بعد 5 محاولات بيستسلم.</td></tr>
+<tr><td><code>list_files()</code></td><td>لما توصل كلمة <code>LIST</code> على بورت 5006، بيرد بقائمة الملفات: <code>FILES\nname|size\n...</code>. هيك زر Download بيعرض الملفات.</td></tr>
+</tbody></table>
+<div class="note">السيرفر بيرد من نفس بورت 69 (مش من بورت جديد زي بعض سيرفرات TFTP)، وهيك الفايروول على جهازك بيقبل الردود بدون مشاكل.</div>
+</div></section>
+
+<section class="band" id="gui"><div class="wrap">
+<h2><span class="num">10</span>الشاشة <code>gui.py</code></h2>
+<p>مكتوبة بـ Python. <b>PySide6</b> (مكتبة Qt) للشاشة، و<b>pyqtgraph</b> للرسومات.</p>
+<table class="stack"><thead><tr><th>الجزء</th><th>شو بيعمل</th></tr></thead><tbody>
+<tr><td>socket على 5006</td><td><code>socket.socket(AF_INET, SOCK_DGRAM)</code> و <code>bind(("", 5006))</code>: هون بتوصل أرقام الأداة كل ثانية.</td></tr>
+<tr><td>Thread للاستقبال</td><td><code>receive()</code> بيشتغل بالخلفية وبيستنى بـ <code>recvfrom</code>، وكل packet بيحطها بـ <code>Queue</code>. ليش thread؟ لأن <code>recvfrom</code> بتستنى، ولو كانت بالشاشة نفسها كانت الشاشة بتعلق.</td></tr>
+<tr><td>QTimer كل 50 ms</td><td><code>poll()</code> بياخذ اللي بالـ Queue. إذا بتبلش بـ <code>{</code> فهي أرقام وبتروح لـ <code>on_report</code>، وإذا بتبلش بـ <code>FILES</code> فهي قائمة الملفات.</td></tr>
+<tr><td>زر Start</td><td>بيشغّل <code>network_measurements.exe</code> بـ <code>QProcess</code> مع الـ 3 بارامترات اللي فوق. وStop بيسكّرها. وبتشتغل أوتوماتيك لما تفتح الشاشة.</td></tr>
+<tr><td><code>on_report()</code></td><td>بيحدّث الـ 5 كروت، وصندوق الإحصائيات، والـ 4 رسومات، وسطر بالـ Activity.</td></tr>
+<tr><td>Measuring / Stopped</td><td>إذا ما وصل تقرير من الأداة خلال 2.5 ثانية، بتصير الحالة Stopped بالأحمر.</td></tr>
+<tr><td>Upload</td><td>بتختار ملف، والشاشة بتشغّل <code>tftp -i 127.0.0.1 PUT path name</code>. لاحظ: <b>127.0.0.1</b>، يعني الكلاينت بيحكي مع الأداة.</td></tr>
+<tr><td>Download</td><td>بتبعت <code>LIST</code> للسيرفر وبتعرض الملفات، وبعدها <code>tftp -i 127.0.0.1 GET name</code> للـ Downloads.</td></tr>
+<tr><td>Progress bar</td><td>bytes الملف اللي مرّت ÷ حجم الملف. إذا النقل من الـ terminal والحجم مش معروف، بيصير شريط متحرك.</td></tr>
+<tr><td>Transferred files</td><td>جدول تحت على الشمال: <b>كل ملف مرّ من الأداة بصفّ لحاله</b> (الوقت، اسم الملف، الاتجاه، الحجم، المدة، السرعة، الـ response time، الـ packets، الـ resent). بيضل موجود حتى بعد ما يخلص النقل، حتى لو بعتّي من الـ terminal.</td></tr>
+<tr><td>السطر جنب الأزرار</td><td>وقت النقل: <code>Uploading 'file' ... 1.23 MB so far</code>، وبعده: <code>Last transfer: ...</code></td></tr>
+</tbody></table>
+<h3>الرسومات الأربعة</h3>
+<ul><li><b>Throughput</b>: خطين، to server و from server.</li><li><b>Response time</b>: average و max لكل ثانية.</li><li><b>Requests per second</b>.</li><li><b>Lost / resent packets</b>.</li></ul>
+</div></section>
+
+<section class="band" id="trip"><div class="wrap">
+<h2><span class="num">11</span>رحلة packet وحدة من الأول للآخر</h2>
+<p>بترفعي ملف. هاي قصة قطعة رقم 5:</p>
+<ol>
+<li><code>tftp.exe</code> بيبعت <b>DATA 5</b> لـ <code>127.0.0.1:69</code> (الأداة).</li>
+<li>الأداة: <code>select</code> بيصحى، و<code>recvfrom</code> بياخذ الـ packet. العنوان مش السيرفر، فهي <b>طلب</b>.</li>
+<li>الأداة بتسجل <b>t1</b>، وبتزيد العدادات، وبتعمل <code>sendto</code> للـ VM <code>192.168.56.20:69</code>.</li>
+<li>الـ packet بتمشي على شبكة Host-Only وبتوصل السيرفر. <code>recvfrom</code> بالسيرفر بياخذها، والسيرفر بيكتب 512 byte بالملف وبيعمل <code>sendto</code> لـ <b>ACK 5</b>.</li>
+<li>الـ ACK بيوصل للأداة. العنوان هو السيرفر، فهو <b>رد</b>. الأداة بتسجل <b>t2</b>، و<b>response time = t2 − t1</b>.</li>
+<li>الأداة بتعمل <code>sendto</code> للـ ACK للكلاينت، والكلاينت بيبعت DATA 6، وهيك.</li>
+<li>كل ثانية: الأداة بتبعت JSON للشاشة، والشاشة بتحدّث كل إشي.</li>
+</ol>
+<h3>أرقام حقيقية من تجربة بتاريخ 3/12/2026</h3>
+<div class="grid">
+ <div class="box"><span class="big">0.234 ms</span><br>معدل الـ response time (أقل 0.122، أعلى 2.68)</div>
+ <div class="box"><span class="big">~13 Mbit/s</span><br>Throughput وقت النقل</div>
+ <div class="box"><span class="big">0</span><br>packets انعادت</div>
+</div>
+<p>تنزيل ملف 3 MB = 6144 قطعة. الأداة عدّت <b>6146 طلب</b> و<b>6145 رد</b>. هاد بيطابق TFTP بالزبط: الطلبات هي RRQ + ACK على كل DATA (6145 لأنه في قطعة أخيرة فاضية، كون الحجم بيتقسم على 512 بالزبط). والردود هي الـ 6145 DATA. والـ ACK الأخير ما إله رد.</p>
+</div></section>
+
+<section class="band" id="run"><div class="wrap">
+<h2><span class="num">12</span>التشغيل خطوة بخطوة</h2>
+<h3>أ. البناء (بس إذا غيّرت كود الـ C)</h3>
+<div class="codebox"><pre><code>$env:Path = "C:\msys64\ucrt64\bin;" + $env:Path
+mingw32-make -C c</code></pre></div>
+<p>بيطلع <code>c\build\network_measurements.exe</code> و <code>c\build\tftp_server.exe</code>. خيار <code>-lws2_32</code> بيربط مكتبة Winsock، و<code>-static</code> بيخلي الـ exe ما يحتاج أي DLL، فبتقدر تنسخه لأي جهاز.</p>
+<h3>ب. على الـ VM (Command Prompt كـ Administrator)</h3>
+<div class="codebox"><pre><code>net stop WDSServer /y
+cd /d C:\NetworkMeasurements
+tftp_server.exe</code></pre></div>
+<p>لازم يطلع: <code>TFTP server on UDP 69, files in ./shared/, file list on UDP 5006</code></p>
+<h3>ج. على جهازك: الشاشة</h3>
+<div class="codebox"><pre><code>cd C:\projects_final\NetworkMeasurments
+.venv\Scripts\python gui.py</code></pre></div>
+<p>فوق على اليمين لازم تشوف <b>Measuring</b> بالأخضر.</p>
+<h3>د. انقل ملف (من الشاشة أو من terminal ثاني)</h3>
+<div class="codebox"><pre><code>tftp -i 127.0.0.1 put "report.pdf"
+tftp -i 127.0.0.1 get "lecture.pdf"</code></pre></div>
+<div class="note warn">اكتب <b>127.0.0.1</b> مش 192.168.56.20. لو كتبت IP السيرفر، الملف بروح مباشرة بدون ما يمرّ بالأداة، والشاشة ما بتعرض إشي.</div>
+<h3>هـ. تأكد</h3>
+<p>الملف بيوصل على الـ VM بـ <code>C:\NetworkMeasurements\shared</code>. للعرض، استخدم ملف كبير (50 MB وأكثر) عشان الرسمة تطول وتبين.</p>
+</div></section>
+
+<section class="band" id="other"><div class="wrap">
+<h2><span class="num">13</span>تقيس مشروع طالب ثاني (مثلاً آلة حاسبة UDP)</h2>
+<ol>
+<li>اسأله: سيرفرك على أي IP وأي port؟ وهل هو UDP؟ (الأداة بتشتغل على UDP بس.)</li>
+<li>انسخ <code>network_measurements.exe</code> لحاله على لابتوب الكلاينت (ما بيحتاج إشي ثاني) وشغّله:
+<div class="codebox"><pre><code>.\network_measurements.exe 9000 192.168.1.50 5000</code></pre></div></li>
+<li>بالكلاينت تبعه، حط <code>127.0.0.1</code> وبورت <code>9000</code> بدل عنوان السيرفر. <b>هاد التغيير الوحيد</b>، وما في تغيير بالكود.</li>
+<li>خليه يستخدم الآلة الحاسبة عادي، وكل ثانية بيطلع سطر بالأرقام.</li>
+<li>إذا بدك الأداة على جهاز ثالث (جهازك)، افتح البورت بالفايروول:
+<div class="codebox"><pre><code>netsh advfirewall firewall add rule name="Network Measurements" dir=in action=allow protocol=UDP localport=9000</code></pre></div></li>
+</ol>
+</div></section>
+
+<section class="band" id="problems"><div class="wrap">
+<h2><span class="num">14</span>مشاكل ممكن تصير وحلها</h2>
+<table class="stack"><thead><tr><th>المشكلة</th><th>السبب</th><th>الحل</th></tr></thead><tbody>
+<tr><td><code>bind() to UDP port 69 failed</code> على الـ VM</td><td>WDSServer ماسك البورت</td><td><code>net stop WDSServer /y</code></td></tr>
+<tr><td>The specified operation is not supported</td><td>نفس الإشي: WDSServer هو اللي رد بدل سيرفرنا</td><td>نفس الحل</td></tr>
+<tr><td>الشاشة مكتوب فيها Stopped</td><td>الأداة مش شغالة، أو بورت 69 عندك مستخدم</td><td>اكبس Start، وشوف السطر بالـ Activity</td></tr>
+<tr><td>الملف انتقل بس الشاشة ما عرضت إشي</td><td>كتبت IP السيرفر بدل 127.0.0.1</td><td>استخدم <code>tftp -i 127.0.0.1 ...</code></td></tr>
+<tr><td><code>'tftp' is not recognized</code></td><td>كلاينت TFTP مش مفعّل</td><td><code>dism /online /Enable-Feature /FeatureName:TFTP</code> كـ Administrator</td></tr>
+<tr><td>Timeout / Transfer failed</td><td>السيرفر مش شغال، أو فايروول الـ VM</td><td>شغّل <code>tftp_server.exe</code>، وجرب <code>ping 192.168.56.20</code></td></tr>
+<tr><td><code>contains a non-ASCII character</code></td><td>برنامج <code>tftp</code> تبع Windows بيقبل بس أسماء ملفات <b>إنجليزية</b>. والفيديوهات اللي بيسجلها Windows (Game Bar) فيها حرف مخفي بين Microsoft و Edge.</td><td>زر Upload بيختار اسم إنجليزي لحاله. ومن الـ terminal اكتبي اسم إنجليزي بالآخر: <code>tftp -i 127.0.0.1 put "تقرير.pdf" report.pdf</code></td></tr>
+<tr><td><code>Connect request failed</code> والسيرفر شغال</td><td>السيرفر مشغول بنقل ثاني، لأنه بيشتغل على ملف واحد بنفس الوقت</td><td>استني لحد ما يخلص النقل الأول</td></tr>
+<tr><td><code>can't write to local file</code> بالـ Download</td><td>في ملف بنفس الاسم بالـ Downloads ومقفول</td><td>الشاشة هلأ بتحفظ باسم جديد زي <code>name (1).bin</code></td></tr>
+<tr><td>Download ما بيعرض ملفات</td><td>بورت 5006 مسكّر على الـ VM، أو السيرفر طافي</td><td>شغّل السيرفر، وتأكد من قاعدة الفايروول</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band" id="qa"><div class="wrap">
+<h2><span class="num">15</span>أسئلة ممكن يسألها الدكتور</h2>
+<h3>كيف بتحسب الـ response time؟</h3>
+<p>الأداة بالنص. لما الطلب يمرّ منها للسيرفر بتسجل t1، ولما يرجع الرد بتسجل t2، والفرق هو الـ response time. ساعة دقيقة بالـ microseconds.</p>
+<h3>ليش UDP؟</h3>
+<p>UDP بسيط وما فيه اتصال، فكل packet واضحة وبنقدر نعدّها ونقيسها لحالها. وبما إنه ما بيضمن الوصول، بنقدر كمان نشوف الـ packets الضايعة.</p>
+<h3>ليش TFTP؟</h3>
+<p>بروتوكول رسمي (RFC 1350) لنقل الملفات على UDP، والكلاينت تبعه جاي مع Windows. فهو نقل ملفات حقيقي، والأداة بتقيسه.</p>
+<h3>الأداة بتشتغل مع أي تطبيق؟</h3>
+<p>مع أي تطبيق UDP بيعمل طلب ورد. ما بتعرف شو جوّا الـ packets، بس بتمرّرها وبتقيس. TCP بيحتاج نسخة ثانية فيها <code>connect</code> و<code>accept</code> و<code>send</code> و<code>recv</code>، بنفس الفكرة.</p>
+<h3>كيف بتعرف إنه في packet ضاعت؟</h3>
+<p>إذا التطبيق بعت نفس الـ packet بالضبط مرة ثانية، معناها ما وصله رد، فبنعدّها resent. وما بنحسب response time للرد اللي بعدها (قاعدة Karn).</p>
+<h3>ليش الـ throughput مش أعلى؟</h3>
+<p>TFTP بيبعت 512 byte وبيستنى ACK. يعني الحد الأقصى 512 ÷ response time ≈ 16 Mbit/s، وإحنا قسنا 13 تقريباً.</p>
+<h3>ليش socket واحد بالأداة؟</h3>
+<p>بنعرف الاتجاه من عنوان المرسل: إذا من السيرفر فهو رد، وغير هيك طلب. هيك الكود أقصر، والسيرفر بيشوف الأداة كأنها الكلاينت.</p>
+<h3>ليش select؟</h3>
+<p>عشان البرنامج ما يعلق على <code>recvfrom</code>. بنستنى 100 ms، وبعدها بنعمل الشغل الدوري: تقرير كل ثانية، وإعادة إرسال بالسيرفر.</p>
+<h3>الأداة نفسها بتأثر على القياس؟</h3>
+<p>بتزيد وقت صغير جداً، لأنها على نفس الجهاز (127.0.0.1). والقياس من مكانها هي، فهو بيمثّل الشبكة والسيرفر.</p>
+</div></section>
+
+<section class="band" id="words"><div class="wrap">
+<h2><span class="num">16</span>مصطلحات بسرعة</h2>
+<table class="stack"><thead><tr><th>المصطلح</th><th>المعنى</th></tr></thead><tbody>
+<tr><td>Proxy</td><td>وسيط بين طرفين بيمرّر الرسائل</td></tr>
+<tr><td>Loopback (127.0.0.1)</td><td>عنوان الجهاز لنفسه</td></tr>
+<tr><td>Host-Only network</td><td>شبكة VirtualBox بين جهازك والـ VM بس</td></tr>
+<tr><td>Stop-and-wait</td><td>ابعت، واستنى الرد، وبعدين ابعت الجاي</td></tr>
+<tr><td>Timeout</td><td>مدة الانتظار قبل ما نعتبر الـ packet ضاعت</td></tr>
+<tr><td>Retransmission</td><td>إعادة إرسال packet ضاعت</td></tr>
+<tr><td>Byte order (endianness)</td><td>ترتيب الـ bytes بالرقم، ولهيك <code>htons</code></td></tr>
+<tr><td>JSON</td><td>شكل نصي للبيانات <code>{"key": value}</code>، بنستخدمه بين الأداة والشاشة</td></tr>
+<tr><td>Mbit/s</td><td>مليون bit بالثانية. والـ byte = 8 bits</td></tr>
+<tr><td>ms / µs</td><td>جزء من ألف / جزء من مليون من الثانية</td></tr>
+</tbody></table>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">Network Measurements · مشروع مادة شبكات الحاسوب · جامعة القدس · ديسمبر 2026</div></footer>
+
+<script>
+{
+  for (const pre of document.querySelectorAll('.codebox pre')) {
+    const b = document.createElement('button');
+    b.className = 'copy'; b.type = 'button'; b.textContent = 'نسخ';
+    b.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(pre.innerText); b.textContent = 'تم النسخ'; }
+      catch (e) { b.textContent = 'ما زبط'; }
+      setTimeout(() => { b.textContent = 'نسخ'; }, 1500);
+    });
+    pre.parentElement.appendChild(b);
+  }
+}
+</script>
+</body>
+</html>

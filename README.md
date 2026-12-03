@@ -1,103 +1,69 @@
-# NetMetrics: UDP network measurements
+# Network Measurements - response time, throughput and statistics for any UDP client/server
 
-Computer Networks course project (Al-Quds University).
+Computer Networks course project. Network Measurements is a measurement tool that sits **between a client and
+its server**. The client sends to the tool instead of the server; the tool passes every packet on
+and measures the connection. The client and the server are not changed at all.
 
-A **C client** on Windows sends numbered, timestamped UDP packets to a **C echo server** in an
-Ubuntu VM. Each echo gives one RTT sample, and the sequence numbers show loss, duplicates and
-reordering. A **Python** layer turns the client's per-packet events into 1-second samples and
-statistics, and stores every session in **SQLite**. **Wireshark** and **tc/netem** are used to
-validate the numbers.
+```
+ client  ---- request ---->  network_measurements  ---- request ---->  server
+         <---- answer -----  (measures)  <---- answer -----
+```
 
-Install everything first: see **[INSTALL.md](INSTALL.md)**.
+**Response time** = the time from passing a request to the server until the server's answer comes back
+through the tool (a timestamp when the request goes out, another when the answer arrives).
 
-## Measurements
+Example application used in the demo: TFTP file transfer (standard protocol on UDP, RFC 1350).
 
-| Measurement | How it is computed |
+```
+Windows PC                                                     Windows Server 2016 VM 192.168.56.20
+  tftp -i 127.0.0.1 put file -> network_measurements (UDP 69) ---------> tftp_server.exe (UDP 69)
+  gui.py  <-- numbers every second (UDP 5006)
+```
+
+## Files
+
+| File | What it does |
 |---|---|
-| RTT | `t_recv − t_send`, both read from the client's monotonic clock |
-| Packet loss | no echo within 1 s → lost. The server REPORT splits it into upstream and downstream |
-| Throughput | bytes of unique echoes received per second × 8 |
-| Packet rate | packets sent and echoes received per second |
-| Jitter | mean of \|RTT_i − RTT_(i−1)\| over consecutive received seqs |
-| Inter-arrival time | gap between consecutive echo arrivals |
-| Duplicates / out-of-order | seq seen twice / seq lower than the highest received |
+| `c/network_measurements.c` | **the tool**: `socket()`, `bind()`, `select()`, `recvfrom()`, `sendto()`. Passes packets client <-> server, measures them, prints and sends the numbers every second |
+| `c/tftp_server.c` | the example application: a plain TFTP server (no measurements inside) |
+| `gui.py` | the window: starts the tool, shows live numbers, statistics, 4 charts, activity; Upload / Download buttons run Windows' `tftp` through the tool |
 
-Statistics: min, max, mean, median, sample std dev and P95 (nearest rank), applied only where
-they are meaningful (see `app/core/aggregator.py → summary()`).
+## What the tool measures
 
-## Quick start
-
-Desktop app (Dashboard, New Test, Live, Statistics, History):
-
-```powershell
-cd C:\projects_final\NetworkMeasurments
-.\.venv\Scripts\python.exe -m app.main
-```
-
-Command line:
-
-```powershell
-# 1. Build the C programs (needs MinGW-w64, see INSTALL.md)
-mingw32-make -C c
-.\c\build\test_protocol.exe
-
-# 2a. Everything on one machine: server on loopback
-.\c\build\netmetrics_server.exe --port 5005
-# (second terminal)
-python -m app.cli run --server 127.0.0.1 --duration 10 --rate 100 --size 512 --note "loopback"
-
-# 2b. The real lab: server in the VM
-python -m app.cli probe
-python -m app.cli run --duration 30 --note "baseline, no netem"
-
-# 3. Inspect and export
-python -m app.cli list
-python -m app.cli show 1
-python -m app.cli export 1          # CSV files in exports/
-```
-
-No compiler or VM yet? `--fake` uses `tools/fake_client.py`, which prints the same event lines
-from a simulated network:
-
-```powershell
-python -m app.cli run --fake --fake-args "--loss 0.05 --delay-ms 20 --jitter-ms 5" --duration 10
-```
-
-## Tests
-
-```powershell
-python -m unittest discover -s tests -t . -v      # Python: statistics, parser, aggregator, DB, pipeline
-mingw32-make -C c test                            # C: protocol encode/decode
-```
-
-## Layout
-
-```
-c/common/      protocol.h/.c (24-byte header), net_compat.h (Winsock/POSIX), timeutil (µs clock)
-c/client/      client.c  → build/client.exe       measuring program, prints JSON event lines
-c/server/      server.c  → build/netmetrics_server echo server (Linux VM, or Windows for loopback)
-c/tests/       test_protocol.c
-app/core/      event_parser, aggregator (1 s samples), statistics, runner, export
-app/db/        schema.sql, database.py (4 tables)
-app/cli.py     command line front end
-app/ui/        PySide6 GUI (Phase 7)
-app/charts/    PyQtGraph live charts (Phase 7)
-config/        settings.json (server IP, port, client path, DB path)
-scripts/       netem_apply.sh / netem_clear.sh (run in the VM)
-tools/         fake_client.py
-tests/         Python tests
-docs/          protocol.md, test-log.md, screenshots/, captures/
-```
-
-## Roadmap status
-
-| Phase | Status |
+| Measurement | How |
 |---|---|
-| 1–2 Socket basics, environment | Environment: install MinGW-w64, create Ubuntu VM (INSTALL.md) |
-| 3–4 UDP client/server, measurements | ✅ built (gcc 16.2 on Windows, gcc in the VM); tested on loopback and Windows → VM (192.168.56.10) |
-| 5 Statistics | ✅ tested |
-| 6 Database | ✅ tested |
-| 7 GUI | ✅ five screens (PySide6 + PyQtGraph), offscreen smoke tests |
-| 8 GUI ↔ C integration | ✅ QProcess runner; tested against the VM |
-| 9 netem + Wireshark validation | `scripts/`, `docs/test-log.md` |
-| 10 Demo | — |
+| Response time | time from forwarding a request to the server until its answer arrives (min / avg / max) |
+| Jitter | average \|response time - previous response time\| |
+| Throughput | bytes per second, to the server and from the server |
+| Requests / answers | packets from the client / packets from the server |
+| Lost / resent | the same packet sent again = the sender got no answer in time |
+| Transfers | traffic that starts after a quiet moment is one transfer; it ends after 1.5 s without packets. For TFTP the tool reads the file name and direction from the first packet (RRQ / WRQ) and adds up the file bytes in the DATA packets. Each finished transfer is one row in the window's *Transferred files* table: name, direction, size, duration, throughput, response time, packets, resent |
+
+## Run
+
+**Server VM** (Administrator Command Prompt):
+```
+net stop WDSServer /y
+cd /d C:\NetworkMeasurements
+tftp_server.exe
+```
+`WDSServer` (Windows Deployment Services) also uses UDP 69 on this server, so stop it first.
+
+**Windows PC** (one time, PowerShell as Administrator): `dism /online /Enable-Feature /FeatureName:TFTP`
+
+```
+.venv\Scripts\python gui.py
+```
+The window starts the tool (listen on 69, server 192.168.56.20:69). Click **Upload** / **Download**, or
+in any terminal: `tftp -i 127.0.0.1 put report.pdf` - the client talks to the tool, the tool to the server.
+
+The tool also runs alone, for any other UDP application: `c\build\network_measurements.exe 9000 <server ip> <server port>`,
+then point the client at this PC, port 9000.
+
+Notes:
+- Windows' `tftp` accepts only English (ASCII) file names on the server side. The Upload button picks an English
+  name by itself; in a terminal give one: `tftp -i 127.0.0.1 put "تقرير.pdf" report.pdf`.
+- The TFTP server handles one transfer at a time; a second client meanwhile gets "Connect request failed".
+- Download saves to the Downloads folder; if the name is taken it saves as `name (1).ext`.
+
+Build after a change: `mingw32-make -C c` (needs MSYS2 UCRT64 gcc first in PATH).
