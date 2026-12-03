@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Network Measurements - response time, throughput and statistics for any UDP client/server
 
 Computer Networks course project. Network Measurements is a measurement tool that sits **between a client and
@@ -67,3 +68,6 @@ Notes:
 - Download saves to the Downloads folder; if the name is taken it saves as `name (1).ext`.
 
 Build after a change: `mingw32-make -C c` (needs MSYS2 UCRT64 gcc first in PATH).
+=======
+
+>>>>>>> f0ece8d4bd133458c3926892bd770fef5f7bf5fa
