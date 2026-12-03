@@ -158,7 +158,7 @@ pre,.scroll{overflow-x:auto}.scroll a{flex:none}html{scroll-padding-top:72px}
 <table class="stack"><thead><tr><th>الملف</th><th>وين بيشتغل</th><th>شو بيعمل</th></tr></thead><tbody>
 <tr><td><code>c/network_measurements.c</code></td><td>جهازك</td><td><b>الأداة، وهي المشروع الأساسي.</b> بتقعد بالنص، بتمرّر الـ packets، وبتقيس، وكل ثانية بتبعت الأرقام للشاشة.</td></tr>
 <tr><td><code>c/tftp_server.c</code></td><td>الـ VM (Windows Server 2016)</td><td>التطبيق اللي بنقيسه (المثال): سيرفر نقل ملفات TFTP. ما فيه ولا قياس.</td></tr>
-<tr><td><code>gui.py</code></td><td>جهازك</td><td>الشاشة البيضا: بتشغّل الأداة، وبتعرض أرقامها ورسوماتها، وفيها أزرار Upload و Download للتجربة.</td></tr>
+<tr><td><code>gui.py</code></td><td>جهازك</td><td>الشاشة البيضا: بتشغّل الأداة، وبتعرض أرقامها ورسوماتها، وفيها أزرار Send file و Get file (كلاينت TFTP للتجربة).</td></tr>
 <tr><td><code>c/Makefile</code></td><td>جهازك</td><td>تعليمات البناء: بتحوّل ملفات الـ C لبرامج <code>.exe</code>.</td></tr>
 <tr><td><code>tftp.exe</code></td><td>جهازك</td><td>الكلاينت. <b>مش إحنا كتبناه</b>، جاي مع Windows.</td></tr>
 </tbody></table>
@@ -338,14 +338,14 @@ network_measurements 69 192.168.56.20 69</code></pre></div>
  "all_rt_ms":..,"all_rt_min_ms":..,"all_rt_max_ms":..,"all_jitter_ms":..}</code></pre></div>
 <p>وإذا طلب ما إجاه رد خلال 3 ثواني، الأداة بتبطّل تستناه (<code>waiting = 0</code>).</p>
 
-<h3>8. كل ملف لحاله: transfer</h3>
-<p>عشان تعرف <b>شو انتقل بالزبط</b>، الأداة بتعتبر كل مجموعة packets بتيجي ورا بعض <b>نقل واحد (transfer)</b>:</p>
+<h3>8. كل جلسة لحالها: session</h3>
+<p>عشان تعرف <b>شو صار بالزبط</b>، الأداة بتعتبر كل مجموعة packets بتيجي ورا بعض من كلاينت <b>جلسة وحدة (session)</b>. هاد بيشتغل مع <b>أي</b> تطبيق UDP، مش بس ملفات:</p>
 <ul>
 <li><b>البداية</b> (<code>transfer_start</code>): أول packet بعد فترة هدوء. إذا كانت رسالة TFTP من نوع WRQ أو RRQ، الأداة بتقرأ منها <b>اسم الملف</b> و<b>الاتجاه</b> (upload أو download) وبتبعت للشاشة <code>"ev":"start"</code>.</li>
 <li><b>وقت النقل</b>: بتجمع <b>حجم الملف</b> من محتوى رسائل DATA بس (كل packet ناقص الـ 4 bytes تبعت الـ header، وبدون الـ packets اللي انعادت). هيك الحجم بيطلع <b>نفس حجم الملف بالزبط</b>.</li>
 <li><b>النهاية</b> (<code>transfer_end</code>): إذا ما مرّت ولا packet خلال 1.5 ثانية. الأداة بتبعت <code>"ev":"done"</code> مع الملخص: الاسم، والاتجاه، والحجم، والمدة، والسرعة، ومعدل الـ response time، والـ packets، والـ resent.</li>
 </ul>
-<p>إذا التطبيق مش TFTP (زي آلة حاسبة)، بينكتب الاسم <code>UDP traffic</code> والحجم بيكون كل الـ bytes اللي مرّت.</p>
+<p>إذا التطبيق مش TFTP (زي آلة حاسبة)، الجلسة بتظهر بالجدول كـ Protocol <code>UDP</code> بدون تفاصيل، والـ Data بيكون كل الـ bytes اللي مرّت. TFTP بس مثال للتجربة، فالأداة بتعرف تقرأ منه اسم الملف والاتجاه وبتحطهم بعمود Details.</p>
 <div class="codebox"><pre><code>started upload 'lab report.pdf' from 127.0.0.1
 finished upload 'lab report.pdf': 1500000 bytes in 4.09 s = 2.93 Mbit/s, response time 1.152 ms, 0 resent</code></pre></div>
 </div></section>
@@ -397,12 +397,24 @@ finished upload 'lab report.pdf': 1500000 bytes in 4.09 s = 2.93 Mbit/s, respons
 <tr><td>زر Start</td><td>بيشغّل <code>network_measurements.exe</code> بـ <code>QProcess</code> مع الـ 3 بارامترات اللي فوق. وStop بيسكّرها. وبتشتغل أوتوماتيك لما تفتح الشاشة.</td></tr>
 <tr><td><code>on_report()</code></td><td>بيحدّث الـ 5 كروت، وصندوق الإحصائيات، والـ 4 رسومات، وسطر بالـ Activity.</td></tr>
 <tr><td>Measuring / Stopped</td><td>إذا ما وصل تقرير من الأداة خلال 2.5 ثانية، بتصير الحالة Stopped بالأحمر.</td></tr>
-<tr><td>Upload</td><td>بتختار ملف، والشاشة بتشغّل <code>tftp -i 127.0.0.1 PUT path name</code>. لاحظ: <b>127.0.0.1</b>، يعني الكلاينت بيحكي مع الأداة.</td></tr>
-<tr><td>Download</td><td>بتبعت <code>LIST</code> للسيرفر وبتعرض الملفات، وبعدها <code>tftp -i 127.0.0.1 GET name</code> للـ Downloads.</td></tr>
+<tr><td>Send file (TFTP)</td><td>زر <b>Test client</b>: بتختار ملف، والشاشة بتشغّل <code>tftp -i 127.0.0.1 PUT path name</code>. لاحظ: <b>127.0.0.1</b>، يعني الكلاينت بيحكي مع الأداة.</td></tr>
+<tr><td>Get file (TFTP)</td><td>زر <b>Test client</b>: بتبعت <code>LIST</code> للسيرفر وبتعرض الملفات، وبعدها <code>tftp -i 127.0.0.1 GET name</code> للـ Downloads.</td></tr>
 <tr><td>Progress bar</td><td>bytes الملف اللي مرّت ÷ حجم الملف. إذا النقل من الـ terminal والحجم مش معروف، بيصير شريط متحرك.</td></tr>
-<tr><td>Transferred files</td><td>جدول تحت على الشمال: <b>كل ملف مرّ من الأداة بصفّ لحاله</b> (الوقت، اسم الملف، الاتجاه، الحجم، المدة، السرعة، الـ response time، الـ packets، الـ resent). بيضل موجود حتى بعد ما يخلص النقل، حتى لو بعتّي من الـ terminal.</td></tr>
-<tr><td>السطر جنب الأزرار</td><td>وقت النقل: <code>Uploading 'file' ... 1.23 MB so far</code>، وبعده: <code>Last transfer: ...</code></td></tr>
+<tr><td>Sessions</td><td>جدول تحت على الشمال: <b>كل جلسة مرّت من الأداة بصفّ لحالها</b>، من أي تطبيق UDP: الوقت، الكلاينت (IP:port)، الـ Protocol (UDP أو TFTP)، التفاصيل (لـ TFTP: upload/download واسم الملف)، الـ Data، المدة، السرعة، الـ response time، Requests / answers، الـ resent، والنتيجة (Healthy...).</td></tr>
+<tr><td>السطر جنب الأزرار</td><td>وقت الجلسة: <code>Session with 127.0.0.1:50097 (TFTP, upload 'report.pdf'): 1.23 MB so far</code>، وبعدها: <code>Last session: ...</code></td></tr>
 </tbody></table>
+<h3>التشخيص (Diagnosis): الشاشة بتستنتج إلك</h3>
+<p>تحت الكروت في <b>كلمة كبيرة ملوّنة</b> هي النتيجة (زي <b>Healthy</b>)، وتحتها جملة قصيرة فيها السبب. بياخذ آخر 10 ثواني فيها traffic، وبيطبّق قواعد بسيطة بالترتيب:</p>
+<table class="stack"><thead><tr><th>النتيجة</th><th>إمتى</th><th>شو معناها</th></tr></thead><tbody>
+<tr><td>🔴 Server not answering</td><td>في طلبات بس ولا رد</td><td>السيرفر طافي، أو الـ IP أو البورت غلط، أو الفايروول مسكّر</td></tr>
+<tr><td>🔴 Network problem</td><td>الـ resent 2% أو أكثر من الطلبات</td><td>الشبكة بتضيّع packets: Wi-Fi ضعيف، أو ضغط على الخط، أو كابل خربان</td></tr>
+<tr><td>🔴 Unstable network</td><td>الـ jitter من 20 ms وفوق</td><td>الوقت بيتقلّب كثير، والمكالمات والألعاب بتتقطّع</td></tr>
+<tr><td>🔴 Server is slow</td><td>الـ response time من 100 ms وفوق، بدون ضياع، وثابت</td><td>الشبكة منيحة، والتأخير من <b>السيرفر</b> (مشغول، أو بطيء، أو بعيد)</td></tr>
+<tr><td>🟠 Acceptable</td><td>إشي بين "جيد" و"ضعيف"</td><td>ممكن المستخدم يحس بتأخير بسيط</td></tr>
+<tr><td>🟢 Healthy</td><td>response time أقل من 20 ms، و jitter أقل من 5 ms، وضياع أقل من 0.5%</td><td>كل إشي تمام. إذا البرنامج لسا بطيء، المشكلة <b>بالبرنامج نفسه</b></td></tr>
+</tbody></table>
+<p>وكل ملف بالجدول إله عمود <b>Result</b> فيه النتيجة تبعته. والرسومات صارت بصفحة لحالها اسمها <b>Charts</b>، والباقي بصفحة <b>Dashboard</b>.</p>
+<div class="note">جربناها: لما الـ VM كانت طافية، الشاشة كتبت لحالها <b>Server not answering</b>. ولما كان كل إشي شغال كتبت <b>Healthy</b>.</div>
 <h3>الرسومات الأربعة</h3>
 <ul><li><b>Throughput</b>: خطين، to server و from server.</li><li><b>Response time</b>: average و max لكل ثانية.</li><li><b>Requests per second</b>.</li><li><b>Lost / resent packets</b>.</li></ul>
 </div></section>
@@ -473,10 +485,10 @@ tftp -i 127.0.0.1 get "lecture.pdf"</code></pre></div>
 <tr><td>الملف انتقل بس الشاشة ما عرضت إشي</td><td>كتبت IP السيرفر بدل 127.0.0.1</td><td>استخدم <code>tftp -i 127.0.0.1 ...</code></td></tr>
 <tr><td><code>'tftp' is not recognized</code></td><td>كلاينت TFTP مش مفعّل</td><td><code>dism /online /Enable-Feature /FeatureName:TFTP</code> كـ Administrator</td></tr>
 <tr><td>Timeout / Transfer failed</td><td>السيرفر مش شغال، أو فايروول الـ VM</td><td>شغّل <code>tftp_server.exe</code>، وجرب <code>ping 192.168.56.20</code></td></tr>
-<tr><td><code>contains a non-ASCII character</code></td><td>برنامج <code>tftp</code> تبع Windows بيقبل بس أسماء ملفات <b>إنجليزية</b>. والفيديوهات اللي بيسجلها Windows (Game Bar) فيها حرف مخفي بين Microsoft و Edge.</td><td>زر Upload بيختار اسم إنجليزي لحاله. ومن الـ terminal اكتبي اسم إنجليزي بالآخر: <code>tftp -i 127.0.0.1 put "تقرير.pdf" report.pdf</code></td></tr>
+<tr><td><code>contains a non-ASCII character</code></td><td>برنامج <code>tftp</code> تبع Windows بيقبل بس أسماء ملفات <b>إنجليزية</b>. والفيديوهات اللي بيسجلها Windows (Game Bar) فيها حرف مخفي بين Microsoft و Edge.</td><td>زر Send file بيختار اسم إنجليزي لحاله. ومن الـ terminal اكتبي اسم إنجليزي بالآخر: <code>tftp -i 127.0.0.1 put "تقرير.pdf" report.pdf</code></td></tr>
 <tr><td><code>Connect request failed</code> والسيرفر شغال</td><td>السيرفر مشغول بنقل ثاني، لأنه بيشتغل على ملف واحد بنفس الوقت</td><td>استني لحد ما يخلص النقل الأول</td></tr>
 <tr><td><code>can't write to local file</code> بالـ Download</td><td>في ملف بنفس الاسم بالـ Downloads ومقفول</td><td>الشاشة هلأ بتحفظ باسم جديد زي <code>name (1).bin</code></td></tr>
-<tr><td>Download ما بيعرض ملفات</td><td>بورت 5006 مسكّر على الـ VM، أو السيرفر طافي</td><td>شغّل السيرفر، وتأكد من قاعدة الفايروول</td></tr>
+<tr><td>Get file ما بيعرض ملفات</td><td>بورت 5006 مسكّر على الـ VM، أو السيرفر طافي</td><td>شغّل السيرفر، وتأكد من قاعدة الفايروول</td></tr>
 </tbody></table>
 </div></section>
 
@@ -498,6 +510,8 @@ tftp -i 127.0.0.1 get "lecture.pdf"</code></pre></div>
 <p>بنعرف الاتجاه من عنوان المرسل: إذا من السيرفر فهو رد، وغير هيك طلب. هيك الكود أقصر، والسيرفر بيشوف الأداة كأنها الكلاينت.</p>
 <h3>ليش select؟</h3>
 <p>عشان البرنامج ما يعلق على <code>recvfrom</code>. بنستنى 100 ms، وبعدها بنعمل الشغل الدوري: تقرير كل ثانية، وإعادة إرسال بالسيرفر.</p>
+<h3>شو الفايدة منها بالحياة العملية؟</h3>
+<p>بتجاوب على أهم سؤال لما برنامج يكون بطيء: <b>المشكلة من الشبكة، ولا من السيرفر، ولا من البرنامج؟</b> والشاشة بتعطي الجواب لحالها بصندوق Diagnosis. وبتنفع للبرامج اللي بتستخدم UDP وبتتأثر بالتأخير، زي الألعاب والمكالمات والفيديو، وللفحص قبل إطلاق أي نظام. وهي نفس فكرة أدوات حقيقية زي Nginx و HAProxy اللي بتقعد بين المستخدمين والسيرفرات وبتقيس.</p>
 <h3>الأداة نفسها بتأثر على القياس؟</h3>
 <p>بتزيد وقت صغير جداً، لأنها على نفس الجهاز (127.0.0.1). والقياس من مكانها هي، فهو بيمثّل الشبكة والسيرفر.</p>
 </div></section>

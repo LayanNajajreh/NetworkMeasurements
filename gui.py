@@ -7,18 +7,19 @@ import sys
 import threading
 import time
 import unicodedata
+from collections import deque
 from pathlib import Path
 
 import pyqtgraph as pg
 from PySide6.QtCore import QProcess, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QProgressBar,
-                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 WINDOW_PORT = 5006
 TOOL = Path(__file__).parent / "c" / "build" / ("network_measurements.exe" if os.name == "nt" else "network_measurements")
-HISTORY = 120
+HISTORY = 60
 BLUE, RED, GREEN, ORANGE, GRAY = "#2563eb", "#dc2626", "#16a34a", "#ea580c", "#9ca3af"
 
 pg.setConfigOption("background", "w")
@@ -42,10 +43,53 @@ QTableWidget { border: 1px solid #e5e7eb; border-radius: 8px; gridline-color: #f
 QHeaderView::section { background: #f9fafb; border: none; border-bottom: 1px solid #e5e7eb; padding: 4px; font-weight: 600; }
 QProgressBar { border: 1px solid #e5e7eb; border-radius: 6px; height: 16px; text-align: center; }
 QProgressBar::chunk { background: #2563eb; border-radius: 5px; }
+QTabWidget::pane { border: none; border-top: 1px solid #e5e7eb; }
+QTabBar::tab { padding: 8px 22px; border: none; color: #6b7280; font-weight: 600; }
+QTabBar::tab:selected { color: #2563eb; border-bottom: 2px solid #2563eb; }
 """
+
+LIMITS = {"rt": (20, 100), "jitter": (5, 20), "loss": (0.5, 2)}
+STATES = {"good": GREEN, "warn": "#d97706", "bad": RED, "idle": GRAY}
 
 def mb(n):
     return f"{n / 1048576:.2f} MB"
+
+def grade(key, value):
+    good, poor = LIMITS[key]
+    return "Good" if value < good else "Fair" if value < poor else "Poor"
+
+def summarize(ticks):
+    req = sum(t["req"] for t in ticks)
+    resp = sum(t["resp"] for t in ticks)
+    resent = sum(t["resent"] for t in ticks)
+    timed = [t for t in ticks if t["rt_ms"] > 0]
+    weight = sum(t["resp"] for t in timed) or 1
+    return {"req": req, "resp": resp, "resent": resent, "loss": 100 * resent / req if req else 0,
+            "rt": sum(t["rt_ms"] * t["resp"] for t in timed) / weight,
+            "jitter": sum(t["jitter_ms"] * t["resp"] for t in timed) / weight}
+
+def diagnose(s):
+    if s["req"] == 0:
+        return "idle", "Waiting", "No traffic yet."
+    if s["resp"] == 0:
+        return "bad", "Server not answering", "Requests get no reply."
+    g = {k: grade(k, s[k]) for k in LIMITS}
+    if g["loss"] == "Poor":
+        return "bad", "Network problem", f"{s['loss']:.1f}% of packets were lost and sent again."
+    if g["jitter"] == "Poor":
+        return "bad", "Unstable network", f"Response time jumps by {s['jitter']:.1f} ms."
+    if g["rt"] == "Poor":
+        return "bad", "Server is slow", f"Replies take {s['rt']:.0f} ms, with no packet loss."
+    fair = [n for k, n in (("rt", "response time"), ("jitter", "jitter"), ("loss", "packet loss")) if g[k] == "Fair"]
+    if fair:
+        return "warn", "Acceptable", "Slightly high " + " and ".join(fair) + "."
+    return "good", "Healthy", "Fast replies, stable timing, no packet loss."
+
+def session_info(direction, name):
+    if direction in ("upload", "download"):
+        return "TFTP", f"{direction} '{name}'"
+    return "UDP", ""
+
 
 def english_name(name):
     stem, ext = os.path.splitext(name)
@@ -108,7 +152,9 @@ class Window(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Network Measurements - response time, throughput and statistics")
-        self.resize(1250, 900)
+        self.resize(1300, 950)
+        self.recent = deque(maxlen=10)
+        self.transfer_ticks = []
         self.t0 = time.monotonic()
         self.last_report = 0
         self.total = None
@@ -155,13 +201,18 @@ class Window(QWidget):
             grid_stats.addWidget(self.stats[key], i // 5 * 2 + 1, i % 5)
         stats_box = QFrame(); stats_box.setObjectName("card"); stats_box.setLayout(grid_stats)
 
-        self.upload_btn = QPushButton("Upload file to server...")
-        self.download_btn = QPushButton("Download file from server...")
-        self.now_label = QLabel("Example app: TFTP. The client talks to this PC (127.0.0.1:69), the tool passes it on.")
+        self.diag_title = QLabel()
+        self.diag_text = QLabel(); self.diag_text.setObjectName("muted")
+        self.show_diagnosis(summarize([]))
+
+        self.upload_btn = QPushButton("Send file (TFTP)...")
+        self.download_btn = QPushButton("Get file (TFTP)...")
+        test_label = QLabel("Test client:"); test_label.setObjectName("muted")
+        self.now_label = QLabel("Point any UDP client at this PC. The tool passes its packets to the server and measures them.")
         self.now_label.setObjectName("muted")
         self.progress = QProgressBar(); self.progress.setValue(0)
         app_row = QHBoxLayout()
-        app_row.addWidget(self.upload_btn); app_row.addWidget(self.download_btn); app_row.addSpacing(16)
+        app_row.addWidget(test_label); app_row.addWidget(self.upload_btn); app_row.addWidget(self.download_btn); app_row.addSpacing(16)
         app_row.addWidget(self.now_label, 1)
 
         self.charts = {
@@ -175,30 +226,43 @@ class Window(QWidget):
             grid.addWidget(c, i // 2, i % 2)
 
         self.log = QListWidget()
-        cols = ["Time", "File", "Direction", "Size", "Duration", "Throughput", "Response time", "Packets", "Resent"]
+        cols = ["Time", "Client", "Protocol", "Details", "Data", "Duration", "Throughput", "Response time",
+                "Requests / answers", "Resent", "Result"]
         self.files = QTableWidget(0, len(cols))
         self.files.setHorizontalHeaderLabels(cols)
         self.files.verticalHeader().setVisible(False)
         self.files.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.files.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.files.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.files.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.files.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         bottom = QHBoxLayout()
-        for text, widget, stretch in (("Transferred files", self.files, 3), ("Activity", self.log, 2)):
+        for text, widget, stretch in (("Sessions", self.files, 3), ("Activity", self.log, 2)):
             col = QVBoxLayout()
             label = QLabel(text); label.setObjectName("section")
             col.addWidget(label); col.addWidget(widget)
-            widget.setFixedHeight(170)
             bottom.addLayout(col, stretch)
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 14, 18, 14)
-        lay.addLayout(head); lay.addSpacing(6); lay.addLayout(cards)
+        dash = QWidget()
+        lay = QVBoxLayout(dash)
+        lay.setContentsMargins(0, 12, 0, 0); lay.setSpacing(10)
+        lay.addLayout(cards)
+        lay.addWidget(self.diag_title); lay.addWidget(self.diag_text)
+        lay.addLayout(app_row); lay.addWidget(self.progress)
         sec = QLabel("Statistics since Start"); sec.setObjectName("section")
         lay.addWidget(sec); lay.addWidget(stats_box)
-        lay.addLayout(app_row); lay.addWidget(self.progress)
-        lay.addLayout(grid, 1)
-        lay.addLayout(bottom)
+        lay.addLayout(bottom, 1)
+
+        charts_page = QWidget()
+        charts_page.setLayout(grid)
+        grid.setContentsMargins(0, 12, 0, 0)
+
+        tabs = QTabWidget()
+        tabs.addTab(dash, "Dashboard")
+        tabs.addTab(charts_page, "Charts")
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 14, 18, 14)
+        outer.addLayout(head); outer.addSpacing(4); outer.addWidget(tabs, 1)
 
         self.start_btn.clicked.connect(self.start_stop)
         self.upload_btn.clicked.connect(self.upload)
@@ -273,9 +337,20 @@ class Window(QWidget):
         self.status.setText("Measuring" if alive else "Stopped")
         self.status.setStyleSheet(f"color: {GREEN if alive else RED}; font-weight: 600;")
 
+    def show_diagnosis(self, s):
+        state, title, text = diagnose(s)
+        self.diag_title.setText(title)
+        self.diag_title.setStyleSheet(f"color: {STATES[state]}; font-size: 22pt; font-weight: 700;")
+        self.diag_text.setText(text)
+        return state, title
+
     def on_report(self, r):
         self.last_report = time.monotonic()
         self.total = r
+        if r["req"]:
+            self.recent.append(r)
+            self.transfer_ticks.append(r)
+            self.show_diagnosis(summarize(self.recent))
         x = self.now()
         up = r["up"] * 8 / 1e6
         down = r["down"] * 8 / 1e6
@@ -303,8 +378,9 @@ class Window(QWidget):
             self.add_log(f"{r['req']} requests, {r['resp']} answers, response time {r['rt_ms']:.3f} ms "
                          f"(max {r['rt_max_ms']:.3f}), {up + down:.2f} Mbit/s, {r['resent']} resent")
         if r.get("file"):
-            verb = {"upload": "Uploading", "download": "Downloading"}.get(r["dir"], "Passing")
-            self.now_label.setText(f"{verb} '{r['file']}' ... {mb(r['file_bytes'])} so far")
+            protocol, details = session_info(r["dir"], r["file"])
+            self.now_label.setText(f"Session with {r['client']} ({protocol}{details and ', ' + details}): "
+                                   f"{mb(r['file_bytes'])} so far")
             if self.tftp and self.tftp_size:
                 self.progress.setRange(0, 100)
                 self.progress.setValue(min(99, int(100 * r["file_bytes"] / self.tftp_size)))
@@ -313,25 +389,35 @@ class Window(QWidget):
 
     def on_start(self, r):
         self.last_report = time.monotonic()
-        verb = {"upload": "Uploading", "download": "Downloading"}.get(r["dir"], "Passing")
-        self.now_label.setText(f"{verb} '{r['name']}' ({r['client']} <-> {self.ip.text().strip()}) ...")
+        protocol, details = session_info(r["dir"], r["name"])
+        text = f"{r['client']} -> {self.ip.text().strip()} ({protocol}{details and ', ' + details})"
+        self.now_label.setText(f"Session started: {text}")
         self.progress.setRange(0, 100); self.progress.setValue(0)
-        self.add_log(f"Started {r['dir']} of '{r['name']}' from {r['client']}")
+        self.transfer_ticks = []
+        self.add_log(f"Session started: {text}")
 
     def on_done(self, r):
         self.last_report = time.monotonic()
-        text = (f"{r['dir']} '{r['name']}': {mb(r['size'])} in {r['secs']:.2f} s = {r['mbps']:.2f} Mbit/s, "
-                f"response time {r['rt_ms']:.3f} ms, {r['resent']} resent")
-        self.add_log("Finished " + text)
-        self.now_label.setText("Last transfer: " + text)
+        protocol, details = session_info(r["dir"], r["name"])
+        text = (f"{r['client']} ({protocol}{details and ', ' + details}): {mb(r['size'])} in {r['secs']:.2f} s = "
+                f"{r['mbps']:.2f} Mbit/s, response time {r['rt_ms']:.3f} ms, {r['resent']} resent")
+        self.add_log("Session ended: " + text)
+        self.now_label.setText("Last session: " + text)
         self.progress.setRange(0, 100); self.progress.setValue(100)
+        summary = summarize(self.transfer_ticks) if self.transfer_ticks else {
+            "req": r["req"], "resp": r["resp"], "resent": r["resent"],
+            "loss": 100 * r["resent"] / r["req"] if r["req"] else 0, "rt": r["rt_ms"], "jitter": 0}
+        state, verdict = self.show_diagnosis(summary)
+        self.add_log(f"Result: {verdict}")
         row = self.files.rowCount()
         self.files.insertRow(row)
-        values = [time.strftime("%H:%M:%S"), r["name"], r["dir"], f"{mb(r['size'])}  ({r['size']:,} B)",
+        values = [time.strftime("%H:%M:%S"), r["client"], protocol, details or "-",
+                  f"{mb(r['size'])}  ({r['size']:,} B)",
                   f"{r['secs']:.2f} s", f"{r['mbps']:.2f} Mbit/s", f"{r['rt_ms']:.3f} ms",
-                  f"{r['req']} / {r['resp']}", str(r["resent"])]
+                  f"{r['req']} / {r['resp']}", str(r["resent"]), verdict]
         for c, v in enumerate(values):
             self.files.setItem(row, c, QTableWidgetItem(v))
+        self.files.item(row, len(values) - 1).setForeground(QColor(STATES[state]))
         self.files.scrollToBottom()
 
     def run_tftp(self, args, what, size):
@@ -399,5 +485,5 @@ if __name__ == "__main__":
     app.setFont(QFont("Segoe UI", 9))
     app.setStyleSheet(STYLE)
     w = Window()
-    w.show()
+    w.showMaximized()
     sys.exit(app.exec())

@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Network Measurements - response time, throughput and statistics for any UDP client/server
 
 Computer Networks course project. Network Measurements is a measurement tool that sits **between a client and
@@ -27,7 +26,7 @@ Windows PC                                                     Windows Server 20
 |---|---|
 | `c/network_measurements.c` | **the tool**: `socket()`, `bind()`, `select()`, `recvfrom()`, `sendto()`. Passes packets client <-> server, measures them, prints and sends the numbers every second |
 | `c/tftp_server.c` | the example application: a plain TFTP server (no measurements inside) |
-| `gui.py` | the window: starts the tool, shows live numbers, statistics, 4 charts, activity; Upload / Download buttons run Windows' `tftp` through the tool |
+| `gui.py` | the window: starts the tool, shows live numbers, statistics, 4 charts, activity; the *Test client* buttons (Send file / Get file) run Windows' `tftp` through the tool |
 
 ## What the tool measures
 
@@ -38,7 +37,21 @@ Windows PC                                                     Windows Server 20
 | Throughput | bytes per second, to the server and from the server |
 | Requests / answers | packets from the client / packets from the server |
 | Lost / resent | the same packet sent again = the sender got no answer in time |
-| Transfers | traffic that starts after a quiet moment is one transfer; it ends after 1.5 s without packets. For TFTP the tool reads the file name and direction from the first packet (RRQ / WRQ) and adds up the file bytes in the DATA packets. Each finished transfer is one row in the window's *Transferred files* table: name, direction, size, duration, throughput, response time, packets, resent |
+| Sessions | traffic from a client that starts after a quiet moment is one session; it ends after 1.5 s without packets. Each finished session is one row in the window's *Sessions* table: client, protocol, details, data, duration, throughput, response time, requests / answers, resent, result. Any UDP application shows as protocol *UDP*; when the tool recognizes TFTP it also shows the file name and direction (upload / download) in *Details* |
+
+## Diagnosis (what the numbers mean)
+
+On the Dashboard page the window turns the numbers of the last 10 seconds with traffic into one big status word with a short reason, and every finished
+session gets one in the *Result* column:
+
+| Verdict | When | Meaning |
+|---|---|---|
+| Server not answering | requests, but no answers | server down, wrong IP / port, or a firewall |
+| Network problem | resent >= 2 % of requests | weak Wi-Fi, busy link, bad cable |
+| Unstable network | jitter >= 20 ms | calls, video and games would stutter |
+| Server is slow | response time >= 100 ms, no loss, stable | the delay comes from the server (busy, slow or far away) |
+| Acceptable | something between good and poor | small delays may be noticed |
+| Healthy | response time < 20 ms, jitter < 5 ms, loss < 0.5 % | if it still feels slow, the application itself is the problem |
 
 ## Run
 
@@ -55,19 +68,16 @@ tftp_server.exe
 ```
 .venv\Scripts\python gui.py
 ```
-The window starts the tool (listen on 69, server 192.168.56.20:69). Click **Upload** / **Download**, or
+The window starts the tool (listen on 69, server 192.168.56.20:69). Click **Send file (TFTP)** / **Get file (TFTP)**, or
 in any terminal: `tftp -i 127.0.0.1 put report.pdf` - the client talks to the tool, the tool to the server.
 
 The tool also runs alone, for any other UDP application: `c\build\network_measurements.exe 9000 <server ip> <server port>`,
 then point the client at this PC, port 9000.
 
 Notes:
-- Windows' `tftp` accepts only English (ASCII) file names on the server side. The Upload button picks an English
+- Windows' `tftp` accepts only English (ASCII) file names on the server side. The Send file button picks an English
   name by itself; in a terminal give one: `tftp -i 127.0.0.1 put "تقرير.pdf" report.pdf`.
 - The TFTP server handles one transfer at a time; a second client meanwhile gets "Connect request failed".
 - Download saves to the Downloads folder; if the name is taken it saves as `name (1).ext`.
 
 Build after a change: `mingw32-make -C c` (needs MSYS2 UCRT64 gcc first in PATH).
-=======
-
->>>>>>> f0ece8d4bd133458c3926892bd770fef5f7bf5fa
