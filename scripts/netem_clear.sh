@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 . "$(dirname "$0")/nm_iface.sh"
 IFACE="$(nm_hostonly_iface)"

@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QFr
                                QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QProgressBar,
                                QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-WINDOW_PORT = 5006
+WINDOW_PORT = int(os.environ.get("NM_TELEMETRY_PORT", "5006"))
+LIST_PORT = int(os.environ.get("NM_LIST_PORT", "5006"))
 TOOL = Path(__file__).parent / "c" / "build" / ("network_measurements.exe" if os.name == "nt" else "network_measurements")
 HISTORY = 60
 BLUE, RED, GREEN, ORANGE, GRAY = "#2563eb", "#dc2626", "#16a34a", "#ea580c", "#9ca3af"
@@ -48,42 +49,8 @@ QTabBar::tab { padding: 8px 22px; border: none; color: #6b7280; font-weight: 600
 QTabBar::tab:selected { color: #2563eb; border-bottom: 2px solid #2563eb; }
 """
 
-LIMITS = {"rt": (20, 100), "jitter": (5, 20), "loss": (0.5, 2)}
+from measurements import mb, summarize, diagnose, valid_event, parse_file_list
 STATES = {"good": GREEN, "warn": "#d97706", "bad": RED, "idle": GRAY}
-
-def mb(n):
-    return f"{n / 1048576:.2f} MB"
-
-def grade(key, value):
-    good, poor = LIMITS[key]
-    return "Good" if value < good else "Fair" if value < poor else "Poor"
-
-def summarize(ticks):
-    req = sum(t["req"] for t in ticks)
-    resp = sum(t["resp"] for t in ticks)
-    resent = sum(t["resent"] for t in ticks)
-    timed = [t for t in ticks if t["rt_ms"] > 0]
-    weight = sum(t["resp"] for t in timed) or 1
-    return {"req": req, "resp": resp, "resent": resent, "loss": 100 * resent / req if req else 0,
-            "rt": sum(t["rt_ms"] * t["resp"] for t in timed) / weight,
-            "jitter": sum(t["jitter_ms"] * t["resp"] for t in timed) / weight}
-
-def diagnose(s):
-    if s["req"] == 0:
-        return "idle", "Waiting", "No traffic yet."
-    if s["resp"] == 0:
-        return "bad", "Server not answering", "Requests get no reply."
-    g = {k: grade(k, s[k]) for k in LIMITS}
-    if g["loss"] == "Poor":
-        return "bad", "Network problem", f"{s['loss']:.1f}% of packets were lost and sent again."
-    if g["jitter"] == "Poor":
-        return "bad", "Unstable network", f"Response time jumps by {s['jitter']:.1f} ms."
-    if g["rt"] == "Poor":
-        return "bad", "Server is slow", f"Replies take {s['rt']:.0f} ms, with no packet loss."
-    fair = [n for k, n in (("rt", "response time"), ("jitter", "jitter"), ("loss", "packet loss")) if g[k] == "Fair"]
-    if fair:
-        return "warn", "Acceptable", "Slightly high " + " and ".join(fair) + "."
-    return "good", "Healthy", "Fast replies, stable timing, no packet loss."
 
 def session_info(direction, name):
     if direction in ("upload", "download"):
@@ -162,6 +129,9 @@ class Window(QWidget):
         self.tftp = None
         self.server_files = None
         self.tftp_size = 0
+        self.client_result = None
+        self.session_row = None
+        self.list_peer = None
 
         title = QLabel("Network Measurements"); title.setObjectName("title")
         sub = QLabel("Measures the connection between any UDP client and its server"); sub.setObjectName("muted")
@@ -182,7 +152,7 @@ class Window(QWidget):
             "rt": Card("Response time", "ms (average this second)"),
             "speed": Card("Throughput", "Mbit/s (both directions)"),
             "req": Card("Requests", "per second"),
-            "resent": Card("Lost / resent", "packets in total"),
+            "resent": Card("Repeated payloads", "packets in total"),
             "data": Card("Data", "in total"),
         }
         cards = QHBoxLayout()
@@ -219,7 +189,7 @@ class Window(QWidget):
             "speed": Chart("Throughput", "Mbit/s", [("to server", BLUE), ("from server", GREEN)]),
             "rt": Chart("Response time", "ms", [("average", RED), ("max", GRAY)]),
             "req": Chart("Requests per second", "requests", [("requests", BLUE)]),
-            "resent": Chart("Lost / resent packets", "packets per second", [("resent", ORANGE)]),
+            "resent": Chart("Repeated payloads", "packets per second", [("resent", ORANGE)]),
         }
         grid = QGridLayout()
         for i, c in enumerate(self.charts.values()):
@@ -269,7 +239,7 @@ class Window(QWidget):
         self.download_btn.clicked.connect(self.download)
 
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.bind(("", WINDOW_PORT))
+        self.sock.bind(("127.0.0.1", WINDOW_PORT))
         self.inbox = queue.Queue()
         threading.Thread(target=self.receive, daemon=True).start()
         self.fast = QTimer(self); self.fast.timeout.connect(self.poll); self.fast.start(50)
@@ -284,17 +254,38 @@ class Window(QWidget):
         self.log.scrollToBottom()
 
     def start_stop(self):
+        if self.tftp:
+            self.tftp.kill();self.tftp.waitForFinished(2000)
         if self.tool:
             self.tool.finished.disconnect()
             self.tool.kill()
             self.tool.waitForFinished(2000)
             self.tool = None
             self.start_btn.setText("Start")
+            for field in (self.listen,self.ip,self.port):field.setEnabled(True)
             self.add_log("Stopped measuring")
             return
-        args = [self.listen.text().strip(), self.ip.text().strip(), self.port.text().strip()]
+        try:
+            socket.inet_pton(socket.AF_INET,self.ip.text().strip())
+            ports=[int(self.listen.text()),int(self.port.text())]
+            if any(n<1 or n>65535 for n in ports):raise ValueError("port range")
+        except (ValueError,OSError):
+            self.add_log("Enter a valid IPv4 address and ports from 1 to 65535");return
+        self.telemetry_sender_port=ports[0]
+        args = [self.listen.text().strip(), self.ip.text().strip(), self.port.text().strip(), str(WINDOW_PORT)]
+        self.recent.clear(); self.transfer_ticks=[]
+        self.inbox=queue.Queue(); self.last_report=0; self.session_row=None
+        self.files.setRowCount(0); self.log.clear()
+        for chart in self.charts.values():
+            for curve,xs,ys in chart.data.values(): xs.clear();ys.clear();curve.setData([],[])
+        self.t0=time.monotonic()
+        for card in self.cards.values():card.set("-")
+        for label in self.stats.values():label.setText("-")
+        self.show_diagnosis(summarize([]))
         self.tool = QProcess(self)
         self.tool.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.tool_output=""
+        self.tool.readyReadStandardOutput.connect(self.read_tool_output)
         self.tool.finished.connect(self.tool_ended)
         self.tool.start(str(TOOL), args)
         if not self.tool.waitForStarted(3000):
@@ -302,38 +293,46 @@ class Window(QWidget):
             self.tool = None
             return
         self.start_btn.setText("Stop")
+        for field in (self.listen,self.ip,self.port):field.setEnabled(False)
         self.total = None
         self.add_log(f"Measuring: clients -> UDP {args[0]} on this PC -> server {args[1]}:{args[2]}")
 
+    def read_tool_output(self):
+        if self.tool:
+            self.tool_output=(self.tool_output+bytes(self.tool.readAllStandardOutput()).decode(errors="replace"))[-4096:]
+
     def tool_ended(self, *_):
         if self.tool:
-            self.add_log("The tool stopped: " + bytes(self.tool.readAll()).decode(errors="replace").strip())
+            self.read_tool_output()
+            self.add_log("The tool stopped: " + self.tool_output.strip())
             self.tool = None
             self.start_btn.setText("Start")
+            for field in (self.listen,self.ip,self.port):field.setEnabled(True)
 
     def receive(self):
 
         while True:
             try:
-                data, _ = self.sock.recvfrom(4096)
+                data, peer = self.sock.recvfrom(4096)
             except ConnectionResetError:
                 continue
             except OSError:
                 return
-            self.inbox.put(data)
+            if peer[0]=="127.0.0.1" and self.tool and peer[1]==self.telemetry_sender_port:
+                self.inbox.put(data)
 
     def poll(self):
         while not self.inbox.empty():
             data = self.inbox.get()
-            if data[:1] == b"{":
-                r = json.loads(data)
-                {"start": self.on_start, "done": self.on_done}.get(r.get("ev"), self.on_report)(r)
-            elif data[:5] == b"FILES":
-                lines = data.decode(errors="replace").split("\n")[1:]
-                self.server_files = [(n, int(s)) for n, s in (ln.rsplit("|", 1) for ln in lines if "|" in ln)]
+            try:
+                r=json.loads(data)
+                if valid_event(r):
+                    {"start":self.on_start,"done":self.on_done,"tick":self.on_report}[r["ev"]](r)
+            except (ValueError,TypeError,KeyError,UnicodeError):
+                self.add_log("Ignored malformed telemetry")
 
     def check_alive(self):
-        alive = time.monotonic() - self.last_report < 2.5
+        alive = bool(self.tool) and time.monotonic() - self.last_report < 2.5
         self.status.setText("Measuring" if alive else "Stopped")
         self.status.setStyleSheet(f"color: {GREEN if alive else RED}; font-weight: 600;")
 
@@ -347,23 +346,23 @@ class Window(QWidget):
     def on_report(self, r):
         self.last_report = time.monotonic()
         self.total = r
-        if r["req"]:
-            self.recent.append(r)
-            self.transfer_ticks.append(r)
+        self.recent.append(r)
+        if r.get("file") and (r["req"] or r["resp"]):
             self.show_diagnosis(summarize(self.recent))
         x = self.now()
-        up = r["up"] * 8 / 1e6
-        down = r["down"] * 8 / 1e6
+        up = r["up"] * 8 / 1e6 / r["interval_s"]
+        down = r["down"] * 8 / 1e6 / r["interval_s"]
         self.charts["speed"].add("to server", x, up)
         self.charts["speed"].add("from server", x, down)
-        self.charts["req"].add("requests", x, r["req"])
-        self.charts["resent"].add("resent", x, r["resent"])
-        if r["rt_ms"] > 0:
+        self.charts["req"].add("requests", x, r["req"] / r["interval_s"])
+        self.charts["resent"].add("resent", x, r["resent"] / r["interval_s"])
+        if r["rt_n"] > 0:
             self.charts["rt"].add("average", x, r["rt_ms"])
             self.charts["rt"].add("max", x, r["rt_max_ms"])
             self.cards["rt"].set(f"{r['rt_ms']:.3f}")
+        else:self.cards["rt"].set("-")
         self.cards["speed"].set(f"{up + down:.2f}")
-        self.cards["req"].set(str(r["req"]))
+        self.cards["req"].set(f'{r["req"] / r["interval_s"]:.1f}')
         self.cards["resent"].set(str(r["all_resent"]))
         self.cards["data"].set(mb(r["all_up"] + r["all_down"]))
 
@@ -389,6 +388,7 @@ class Window(QWidget):
 
     def on_start(self, r):
         self.last_report = time.monotonic()
+        if not self.tftp:self.client_result=None
         protocol, details = session_info(r["dir"], r["name"])
         text = f"{r['client']} -> {self.ip.text().strip()} ({protocol}{details and ', ' + details})"
         self.now_label.setText(f"Session started: {text}")
@@ -403,14 +403,17 @@ class Window(QWidget):
                 f"{r['mbps']:.2f} Mbit/s, response time {r['rt_ms']:.3f} ms, {r['resent']} resent")
         self.add_log("Session ended: " + text)
         self.now_label.setText("Last session: " + text)
-        self.progress.setRange(0, 100); self.progress.setValue(100)
-        summary = summarize(self.transfer_ticks) if self.transfer_ticks else {
-            "req": r["req"], "resp": r["resp"], "resent": r["resent"],
-            "loss": 100 * r["resent"] / r["req"] if r["req"] else 0, "rt": r["rt_ms"], "jitter": 0}
+        self.progress.setRange(0,100)
+        self.progress.setValue(100 if r["status"]=="complete" else 0)
+        summary={"req":r["req"],"resp":r["resp"],"resent":r["resent"],
+                 "rt":r["rt_ms"] if r["rt_n"] else None,
+                 "jitter":r["jitter_ms"] if r["jit_n"] else None,"status":r["status"]}
+        if self.client_result is not None and self.client_result != 0:summary["status"]="client_error"
         state, verdict = self.show_diagnosis(summary)
         self.add_log(f"Result: {verdict}")
         row = self.files.rowCount()
         self.files.insertRow(row)
+        self.session_row=row
         values = [time.strftime("%H:%M:%S"), r["client"], protocol, details or "-",
                   f"{mb(r['size'])}  ({r['size']:,} B)",
                   f"{r['secs']:.2f} s", f"{r['mbps']:.2f} Mbit/s", f"{r['rt_ms']:.3f} ms",
@@ -421,6 +424,10 @@ class Window(QWidget):
         self.files.scrollToBottom()
 
     def run_tftp(self, args, what, size):
+        if self.tftp:
+            self.add_log("A transfer is already running"); return
+        if self.listen.text().strip()!="69":
+            self.add_log("Windows tftp requires relay listen port 69"); return
         exe = shutil.which("tftp")
         if not exe:
             self.add_log("Windows TFTP client is not enabled (see README: dism /online /Enable-Feature /FeatureName:TFTP)")
@@ -429,19 +436,31 @@ class Window(QWidget):
             self.add_log("Press Start first, so the tool is in the middle")
             return
         self.tftp_size = size
+        self.client_result=None
+        self.session_row=None
+        self.upload_btn.setEnabled(False);self.download_btn.setEnabled(False)
         self.progress.setRange(0, 100); self.progress.setValue(0)
         self.now_label.setText(f"Running: {what} ...")
         self.tftp = QProcess(self)
         self.tftp.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.tftp.finished.connect(lambda code, _s: self.tftp_done(code, what))
         self.tftp.start(exe, ["-i", "127.0.0.1"] + args)
+        if not self.tftp.waitForStarted(3000):self.tftp_done(1,what)
 
     def tftp_done(self, code, what):
-        if code != 0:
-            text = f"FAILED: {what}: " + bytes(self.tftp.readAll()).decode(errors="replace").strip()
-            self.now_label.setText(text)
-            self.add_log(text)
-        self.tftp = None
+        self.client_result=code
+        text=bytes(self.tftp.readAll()).decode(errors="replace").strip()
+        if code!=0:
+            self.now_label.setText(f"FAILED: {what}: {text}")
+            self.add_log(f"FAILED: {what}: {text}")
+            self.show_diagnosis({"status":"client_error","req":1,"resp":0,"resent":0})
+            self.progress.setRange(0,100);self.progress.setValue(0)
+            if self.session_row is not None:
+                item=QTableWidgetItem("Transfer failed");item.setForeground(QColor(RED))
+                self.files.setItem(self.session_row,10,item)
+        else:self.add_log(f"Client completed: {what}")
+        self.tftp.deleteLater();self.tftp=None
+        self.upload_btn.setEnabled(True);self.download_btn.setEnabled(True)
 
     def upload(self):
         path, _ = QFileDialog.getOpenFileName(self, "File to upload to the server")
@@ -452,16 +471,15 @@ class Window(QWidget):
             self.run_tftp(["PUT", path, name], f"upload {name}", os.path.getsize(path))
 
     def download(self):
-        self.server_files = None
-        self.sock.sendto(b"LIST", (self.ip.text().strip(), WINDOW_PORT))
-        end = time.monotonic() + 2
-        while self.server_files is None and time.monotonic() < end:
-            QApplication.processEvents()
-            self.poll()
-            time.sleep(0.02)
-        if self.server_files is None:
-            self.add_log("The server did not answer the file list request (is it running?)")
-            return
+        try:
+            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as listing:
+                listing.settimeout(2)
+                address=(self.ip.text().strip(),LIST_PORT)
+                listing.connect(address)
+                listing.send(b"LIST")
+                self.server_files=parse_file_list(listing.recv(4096))
+        except (OSError,ValueError,UnicodeError):
+            self.add_log("The server did not return a valid file list");return
         if not self.server_files:
             self.add_log("There are no files on the server yet - upload one first")
             return
@@ -469,14 +487,18 @@ class Window(QWidget):
         choice, ok = QInputDialog.getItem(self, "Download", "Choose a file on the server:", items, 0, False)
         if ok:
             name, size = self.server_files[items.index(choice)]
-            target = free_path(Path.home() / "Downloads", name)
+            folder=Path.home()/"Downloads";folder.mkdir(exist_ok=True)
+            target=free_path(folder,name)
             self.run_tftp(["GET", name, str(target)], f"download {name} to {target}", size)
 
     def closeEvent(self, e):
+        if self.tftp:
+            self.tftp.kill();self.tftp.waitForFinished(2000)
         if self.tool:
             self.tool.finished.disconnect()
             self.tool.kill()
             self.tool.waitForFinished(2000)
+        self.sock.close()
         super().closeEvent(e)
 
 if __name__ == "__main__":

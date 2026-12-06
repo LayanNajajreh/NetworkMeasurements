@@ -1,83 +1,125 @@
-# Network Measurements - response time, throughput and statistics for any UDP client/server
+# Network Measurements
 
-Computer Networks course project. Network Measurements is a measurement tool that sits **between a client and
-its server**. The client sends to the tool instead of the server; the tool passes every packet on
-and measures the connection. The client and the server are not changed at all.
+A Computer Networks lab project: a C UDP relay measures a sequential client/server exchange,
+a small C TFTP server provides the workload, and a Python Qt GUI displays telemetry.
 
-```
- client  ---- request ---->  network_measurements  ---- request ---->  server
-         <---- answer -----  (measures)  <---- answer -----
-```
-
-**Response time** = the time from passing a request to the server until the server's answer comes back
-through the tool (a timestamp when the request goes out, another when the answer arrives).
-
-Example application used in the demo: TFTP file transfer (standard protocol on UDP, RFC 1350).
-
-```
-Windows PC                                                     Windows Server 2016 VM 192.168.56.20
-  tftp -i 127.0.0.1 put file -> network_measurements (UDP 69) ---------> tftp_server.exe (UDP 69)
-  gui.py  <-- numbers every second (UDP 5006)
+```text
+Windows TFTP client -> relay (UDP 69) -> server VM (UDP 69)
+                          -> local GUI telemetry (UDP 5006)
 ```
 
-## Files
+## Build and run on Windows
 
-| File | What it does |
-|---|---|
-| `c/network_measurements.c` | **the tool**: `socket()`, `bind()`, `select()`, `recvfrom()`, `sendto()`. Passes packets client <-> server, measures them, prints and sends the numbers every second |
-| `c/tftp_server.c` | the example application: a plain TFTP server (no measurements inside) |
-| `gui.py` | the window: starts the tool, shows live numbers, statistics, 4 charts, activity; the *Test client* buttons (Send file / Get file) run Windows' `tftp` through the tool |
+Install MSYS2 UCRT64 GCC and Make. In a terminal at the project root:
 
-## What the tool measures
-
-| Measurement | How |
-|---|---|
-| Response time | time from forwarding a request to the server until its answer arrives (min / avg / max) |
-| Jitter | average \|response time - previous response time\| |
-| Throughput | bytes per second, to the server and from the server |
-| Requests / answers | packets from the client / packets from the server |
-| Lost / resent | the same packet sent again = the sender got no answer in time |
-| Sessions | traffic from a client that starts after a quiet moment is one session; it ends after 1.5 s without packets. Each finished session is one row in the window's *Sessions* table: client, protocol, details, data, duration, throughput, response time, requests / answers, resent, result. Any UDP application shows as protocol *UDP*; when the tool recognizes TFTP it also shows the file name and direction (upload / download) in *Details* |
-
-## Diagnosis (what the numbers mean)
-
-On the Dashboard page the window turns the numbers of the last 10 seconds with traffic into one big status word with a short reason, and every finished
-session gets one in the *Result* column:
-
-| Verdict | When | Meaning |
-|---|---|---|
-| Server not answering | requests, but no answers | server down, wrong IP / port, or a firewall |
-| Network problem | resent >= 2 % of requests | weak Wi-Fi, busy link, bad cable |
-| Unstable network | jitter >= 20 ms | calls, video and games would stutter |
-| Server is slow | response time >= 100 ms, no loss, stable | the delay comes from the server (busy, slow or far away) |
-| Acceptable | something between good and poor | small delays may be noticed |
-| Healthy | response time < 20 ms, jitter < 5 ms, loss < 0.5 % | if it still feels slow, the application itself is the problem |
-
-## Run
-
-**Server VM** (Administrator Command Prompt):
-```
-net stop WDSServer /y
-cd /d C:\NetworkMeasurements
-tftp_server.exe
-```
-`WDSServer` (Windows Deployment Services) also uses UDP 69 on this server, so stop it first.
-
-**Windows PC** (one time, PowerShell as Administrator): `dism /online /Enable-Feature /FeatureName:TFTP`
-
-```
+```powershell
+$env:Path = "C:\msys64\ucrt64\bin;" + $env:Path
+mingw32-make -C c
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python gui.py
 ```
-The window starts the tool (listen on 69, server 192.168.56.20:69). Click **Send file (TFTP)** / **Get file (TFTP)**, or
-in any terminal: `tftp -i 127.0.0.1 put report.pdf` - the client talks to the tool, the tool to the server.
 
-The tool also runs alone, for any other UDP application: `c\build\network_measurements.exe 9000 <server ip> <server port>`,
-then point the client at this PC, port 9000.
+Enable Windows **TFTP Client** through Windows Features. Select `.venv` as the VS Code
+Python interpreter to run `gui.py` with the Run button. GUI Start resets statistics,
+charts, diagnoses, and old session rows. Only one test transfer can run at a time.
 
-Notes:
-- Windows' `tftp` accepts only English (ASCII) file names on the server side. The Send file button picks an English
-  name by itself; in a terminal give one: `tftp -i 127.0.0.1 put "تقرير.pdf" report.pdf`.
-- The TFTP server handles one transfer at a time; a second client meanwhile gets "Connect request failed".
-- Download saves to the Downloads folder; if the name is taken it saves as `name (1).ext`.
+On a separate Windows Server 2016 VM, copy the rebuilt `c/build/tftp_server.exe`
+into the desired directory and run it there; files live in its `shared/` directory.
+Use a VirtualBox host-only network, for example host `192.168.56.1/24` and guest
+`192.168.56.20/24`. Point the GUI at the actual guest IP and UDP 69.
 
-Build after a change: `mingw32-make -C c` (needs MSYS2 UCRT64 gcc first in PATH).
+### Port conflicts and firewall
+
+The server requires exclusive use of UDP 69 and its file-list port, normally 5006.
+Windows Deployment Services (`WDSServer`) can already own UDP 69, including after a VM
+restart. Inspect it before testing:
+
+```cmd
+netstat -ano -p udp | findstr ":69 "
+sc query WDSServer
+```
+
+If this is your isolated lab VM and WDS is not needed, stop it for the test with
+`net stop WDSServer`, then start the project server. Exclusive binding now fails clearly
+instead of sharing UDP 69 with an existing listener. This project does not disable Windows
+services automatically. Allow inbound UDP 69 and UDP 5006 from the client host on the VM.
+
+The GUI's Windows TFTP utility requires **listen port 69**. The server and GUI normally
+run on different hosts because both default to port 5006. For same-host/manual tests,
+ports can be selected explicitly:
+
+```text
+tftp_server [transfer_port] [list_port]
+network_measurements <listen_port> <server_IPv4> <server_port> [telemetry_port]
+```
+
+GUI environment variables `NM_TELEMETRY_PORT` and `NM_LIST_PORT` override the local
+telemetry receiver and remote server file-list port respectively. GUI file-list queries
+use a separate socket; telemetry listens only on loopback. These are lab services without
+authentication; do not expose them to untrusted networks.
+
+## Metrics and outcomes
+
+| Display | Meaning |
+|---|---|
+| Response time | Local elapsed time from forwarding a request to receipt of a matching server reply; includes server processing |
+| Jitter | Mean absolute difference between successive accepted response-time samples within a session |
+| Throughput | Directional UDP payload bits divided by the actual reporting interval; excludes IP/UDP headers |
+| Repeated payloads | Immediate identical datagrams in one direction within one session; **not measured packet loss** |
+| Session rate | TFTP useful bytes / measured duration; generic UDP uses aggregate payload bytes |
+| Transfer complete | Final DATA block and its ACK were observed; verify hashes separately |
+| Transfer failed | Protocol error, forwarding error, or nonzero native TFTP client exit |
+| Transfer incomplete | TFTP session timed out or was superseded before completion |
+
+Per-interval timing aggregation uses actual timing sample counts, not packet counts.
+Missing timing samples are classified as unavailable. The relay resets duplicate caches
+and jitter history between sessions. A repeated initial TFTP request remains in the same
+session. Completion is protocol driven; an idle timeout does not imply success.
+Generic sessions end after 1.5 seconds idle, TFTP sessions after 8 seconds idle.
+
+### Supported scope
+
+The relay supports **one active client at a time**. It rejects a second TFTP client with
+a busy response rather than overwriting the original client's return address. TFTP
+timing matches opcode/block pairs and omits retransmission-ambiguous samples. Generic
+UDP timing assumes sequential request/reply traffic; overlapping requests suppress
+ambiguous timing. Reordering across distinct older blocks and fully concurrent flows
+are not implemented. The demo server uses fixed transfer ports, 512-byte blocks, and
+octet mode without option negotiation; it is not a full general-purpose TFTP server.
+
+The server validates packet lengths, opcode framing, and request mode before accessing
+payloads, checks file writes/flushes, resends its initial response for duplicate requests,
+and remembers a completed upload for 10 seconds to recover a lost final ACK. Retry
+packets during that grace period are forwarded without creating a second completed
+measurement session. The service keeps its existing one-second / five-retry policy.
+
+## Validation
+
+Build first, then run the regression suite from the repository root:
+
+```powershell
+.venv\Scripts\python -m unittest discover -s tests -v
+```
+
+Tests launch isolated C server and relay subprocesses on temporary high UDP ports, with
+temporary files. They cover boundary-length and 1 MiB binary round trips and SHA-256
+integrity, retry behavior, final-ACK recovery, failure statuses, session resets, framing,
+busy-client isolation, interval metadata, invalid CLI values, port conflicts, metric
+weighting, and offscreen Qt GUI regression checks. Qt tests require requirements.txt;
+they are explicitly skipped if Qt packages are absent. They do not alter your VM or WDS.
+
+For a manual VM smoke test, rebuild both binaries and replace the server executable in
+the VM (stop it before copying), restart the GUI, upload/download a known binary, compare
+`Get-FileHash` values, and capture DATA/ACK pairs with Wireshark on the host-only adapter.
+Old screenshots and report measurements describe the pre-fix version; rerun the lab if
+you need measurements of the updated implementation.
+
+## Linux lab
+
+`make -C c` builds the same programs with POSIX monotonic timing. Privileged port 69
+requires appropriate permissions; high ports are convenient for automated/manual socket
+clients. `scripts/vm_setup.sh` installs build tools, copies the source and builds the
+current binaries. It prints the required network/firewall configuration instead of
+rewriting network configuration or deleting an existing checkout. The optional netem
+scripts require Linux `tc`; set `IFACE` explicitly if automatic host-only detection fails.

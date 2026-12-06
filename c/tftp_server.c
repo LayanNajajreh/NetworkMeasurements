@@ -1,68 +1,19 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-
+#include "net_common.h"
 #ifdef _WIN32
-#  include <winsock2.h>
-#  include <ws2tcpip.h>
-#  include <direct.h>
-#  include <windows.h>
-   typedef int socklen_t;
-#  define make_dir(d) _mkdir(d)
+#include <direct.h>
+#define make_dir(d) _mkdir(d)
 #else
-#  include <arpa/inet.h>
-#  include <dirent.h>
-#  include <netinet/in.h>
-#  include <sys/select.h>
-#  include <sys/socket.h>
-#  include <sys/stat.h>
-#  include <sys/time.h>
-#  include <unistd.h>
-   typedef int SOCKET;
-#  define closesocket close
-#  define make_dir(d) mkdir(d, 0755)
+#include <dirent.h>
+#include <sys/stat.h>
+#define make_dir(d) mkdir(d,0755)
 #endif
-
-#define TFTP_PORT    69
-#define LIST_PORT    5006
-#define BLOCK        512
-#define FOLDER       "shared"
-
-enum { RRQ = 1, WRQ = 2, DATA = 3, ACK = 4, ERR = 5 };
-
-static uint64_t now_us(void)
-{
-#ifdef _WIN32
-    static LARGE_INTEGER f;
-    LARGE_INTEGER c;
-    if (!f.QuadPart) QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&c);
-    return (uint64_t)(c.QuadPart * 1000000.0 / f.QuadPart);
-#else
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return (uint64_t)tv.tv_sec * 1000000 + tv.tv_usec;
-#endif
-}
-
-static SOCKET open_udp(int port)
-{
-    SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
-    struct sockaddr_in me;
-    memset(&me, 0, sizeof me);
-    me.sin_family = AF_INET;
-    me.sin_addr.s_addr = htonl(INADDR_ANY);
-    me.sin_port = htons((uint16_t)port);
-    if (bind(s, (struct sockaddr *)&me, sizeof me) != 0) {
-        printf("bind() to UDP port %d failed (already in use?)\n", port);
-        exit(1);
-    }
-    return s;
-}
+#define BLOCK 512
+#define FOLDER "shared"
+enum { RRQ=1, WRQ=2, DATA=3, ACK=4, ERR=5 };
 
 static struct {
     int active, upload;
+    int request_len; uint8_t request[1024];
     struct sockaddr_in peer;
     FILE *f;
     char name[256];
@@ -73,6 +24,11 @@ static struct {
 } t;
 
 static SOCKET s69, smon;
+static struct { int valid; struct sockaddr_in peer; uint16_t block; uint64_t until; } completed;
+static void send_completed_ack(struct sockaddr_in *peer) {
+    uint8_t ack[4]={0,ACK,(uint8_t)(completed.block>>8),(uint8_t)completed.block};
+    sendto(s69,(const char *)ack,4,0,(struct sockaddr *)peer,sizeof *peer);
+}
 
 static int list_files(char *out, int cap)
 {
@@ -127,6 +83,7 @@ static void send_block(void)
 {
     t.block++;
     int n = (int)fread(t.last + 4, 1, BLOCK, t.f);
+    if (ferror(t.f)) { send_error(&t.peer,"file read failed"); fclose(t.f);t.f=NULL;t.active=0;return; }
     t.last[0] = 0; t.last[1] = DATA; t.last[2] = t.block >> 8; t.last[3] = t.block & 0xFF;
     t.last_len = 4 + n;
     send_last();
@@ -145,7 +102,18 @@ static void start(int op, const uint8_t *p, int n, struct sockaddr_in *from)
 {
     const char *name = (const char *)p + 2;
     if (n < 4 || !memchr(name, 0, n - 2)) return;
-    if (t.active) { send_error(from, "server busy, try again"); return; }
+    const uint8_t *mode=(const uint8_t *)memchr(name,0,n-2)+1;
+    const uint8_t *mode_end=mode<p+n?memchr(mode,0,(size_t)(p+n-mode)):NULL;
+    if (!mode_end || mode_end!=p+n-1 || mode_end-mode!=5 ||
+        !((mode[0]=='o'||mode[0]=='O') && (mode[1]=='c'||mode[1]=='C') &&
+          (mode[2]=='t'||mode[2]=='T') && (mode[3]=='e'||mode[3]=='E') &&
+          (mode[4]=='t'||mode[4]=='T'))) { send_error(from,"only octet mode without options is supported"); return; }
+    if (t.active) {
+        if (same_peer(from,&t.peer) && t.block==(uint16_t)(t.upload?0:1) &&
+            n==t.request_len && !memcmp(p,t.request,(size_t)n)) send_last();
+        else send_error(from,"server busy, try again");
+        return;
+    }
     const char *base = name;
     for (const char *c = name; *c; c++) if (*c == '/' || *c == '\\' || *c == ':') base = c + 1;
     if (!*base || base[0] == '.' || strlen(base) > 200) { send_error(from, "bad file name"); return; }
@@ -156,6 +124,7 @@ static void start(int op, const uint8_t *p, int n, struct sockaddr_in *from)
     t.f = fopen(path, op == WRQ ? "wb" : "rb");
     if (!t.f) { send_error(from, op == WRQ ? "cannot create file" : "file not found"); return; }
     t.active = 1;
+    t.request_len=n; memcpy(t.request,p,(size_t)n);
     t.upload = op == WRQ;
     t.peer = *from;
     snprintf(t.name, sizeof t.name, "%s", base);
@@ -165,18 +134,32 @@ static void start(int op, const uint8_t *p, int n, struct sockaddr_in *from)
 
 static void on_packet(const uint8_t *p, int n, struct sockaddr_in *from)
 {
-    int op = n >= 2 ? p[1] : 0;
+    if (n<2 || p[0]!=0) return;
+    int op=p[1];
+    if ((op==DATA && (n<4 || n>4+BLOCK)) || (op==ACK && n!=4) || (op==ERR && n<5)) return;
+    if (op!=RRQ && op!=WRQ && op!=DATA && op!=ACK && op!=ERR) return;
+    if (op==DATA && !t.active && completed.valid && now_us()<completed.until &&
+        same_peer(from,&completed.peer) && n>=4 && n<4+BLOCK &&
+        (uint16_t)(p[2]*256+p[3])==completed.block) { send_completed_ack(from); return; }
     if (op == WRQ || op == RRQ) { start(op, p, n, from); return; }
     if (!t.active || from->sin_addr.s_addr != t.peer.sin_addr.s_addr || from->sin_port != t.peer.sin_port) return;
     uint16_t block = n >= 4 ? (uint16_t)(p[2] << 8 | p[3]) : 0;
 
     if (op == DATA && t.upload) {
         if (block == (uint16_t)(t.block + 1)) {
-            fwrite(p + 4, 1, n - 4, t.f);
+            if (fwrite(p+4,1,(size_t)n-4,t.f)!=(size_t)n-4) {
+                send_error(from,"file write failed"); finish("failed"); return;
+            }
+            if (n-4<BLOCK && fflush(t.f)!=0) {
+                send_error(from,"file flush failed");finish("failed");return;
+            }
             t.block = block;
             t.tries = 0;
             send_ack(block);
-            if (n - 4 < BLOCK) finish("done");
+            if (n-4<BLOCK) {
+                completed.valid=1;completed.peer=*from;completed.block=block;
+                completed.until=now_us()+10000000;finish("done");
+            }
         } else if (block == t.block) {
             send_last();
         }
@@ -188,16 +171,18 @@ static void on_packet(const uint8_t *p, int n, struct sockaddr_in *from)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-#ifdef _WIN32
-    WSADATA w;
-    WSAStartup(MAKEWORD(2, 2), &w);
-#endif
+    int port=argc>1?parse_port(argv[1]):69;
+    int list_port=argc>2?parse_port(argv[2]):5006;
+    if(argc>3 || port<0 || list_port<0 || port==list_port) {
+        fprintf(stderr,"usage: tftp_server [transfer port] [list port]\n");return 1;
+    }
+    if(!net_init())return 1;
     make_dir(FOLDER);
-    s69 = open_udp(TFTP_PORT);
-    smon = open_udp(LIST_PORT);
-    printf("TFTP server on UDP %d, files in ./%s/, file list on UDP %d\n", TFTP_PORT, FOLDER, LIST_PORT);
+    s69 = open_udp(port);
+    smon = open_udp(list_port);
+    printf("TFTP server on UDP %d, files in ./%s/, file list on UDP %d\n", port, FOLDER, list_port);
     fflush(stdout);
 
     uint8_t buf[1024];
