@@ -1,6 +1,6 @@
 # Network Measurements
 
-A Computer Networks lab project: a C UDP relay measures a sequential client/server exchange,
+A C UDP relay measures a sequential client/server exchange,
 a small C TFTP server provides the workload, and a Python Qt GUI displays telemetry.
 
 ```text
